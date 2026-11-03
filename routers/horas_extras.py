@@ -4,6 +4,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -30,6 +31,15 @@ SENSITIVE_TOKENS = tuple(
     if token.strip()
 )
 HE_MIN_HOURS = float(os.getenv("VIGIA_HE_MIN_HOURS", "0.5"))
+
+
+def _time_hhmm(value: Any) -> str:
+    text = str(value or "")
+    return re.sub(
+        r"(?<!\d)(\d{1,2}):([0-5]\d):[0-5]\d(?!\d)",
+        lambda match: f"{int(match.group(1)):02d}:{match.group(2)}",
+        text,
+    )
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS he_mail_destinatarios_legajos (
@@ -503,9 +513,11 @@ def _normalize_row(row: dict[str, Any], decision: dict[str, Any] | None = None) 
         "funcion": row.get("funcion") or "",
         "desc_area_personal": row.get("desc_area_personal") or "",
         "sensible": _is_sensitive(row.get("desc_area_personal")),
-        "ph": row.get("horario_teorico") or row.get("horario") or row.get("regla_plan_horario") or "",
-        "inicio_real": row.get("entrada") or "",
-        "fin_real": row.get("salida") or "",
+        "ph": _time_hhmm(row.get("horario_teorico") or row.get("horario") or row.get("regla_plan_horario") or ""),
+        "inicio_teorico": _time_hhmm(row.get("ingreso_teorico")),
+        "fin_teorico": _time_hhmm(row.get("salida_teorica")),
+        "inicio_real": _time_hhmm(row.get("entrada")),
+        "fin_real": _time_hhmm(row.get("salida")),
         "horas_trabajadas": float(row.get("hs_trab") or 0),
         "horas_extras_detectadas": horas_detectadas,
         "estado": estado,
@@ -566,7 +578,8 @@ async def _activity_rows(desde: date, hasta: date, sector: str = "", funciones: 
                    COALESCE(p.desc_funcion, l.desc_funcion, '') funcion,
                    COALESCE(p.desc_area_personal, l.desc_area_personal, '') desc_area_personal,
                    COALESCE(p.regla_plan_horario, '') regla_plan_horario,
-                   a.horario, a.horario_teorico, a.entrada, a.salida, a.hs_trab,
+                   a.horario, a.horario_teorico, a.ingreso_teorico, a.salida_teorica,
+                   a.entrada, a.salida, a.hs_trab,
                    a.hs_ext_realiz, a.hs_50_autorizadas, a.hs_100
             FROM actividad_unica a
             LEFT JOIN rrhh_personas p ON p.legajo = a.legajo
@@ -826,6 +839,8 @@ def _snapshot(row: dict[str, Any]) -> tuple[str, str]:
             "funcion",
             "desc_area_personal",
             "ph",
+            "inicio_teorico",
+            "fin_teorico",
             "inicio_real",
             "fin_real",
             "horas_trabajadas",
@@ -1069,14 +1084,16 @@ def _excel(rows: list[dict[str, Any]]) -> io.BytesIO:
     ws = wb.active
     ws.title = "Horas extras"
     headers = [
-        "Fecha", "Legajo", "Empleado", "Sector", "Funcion", "PH", "Inicio real", "Fin real",
+        "Fecha", "Legajo", "Empleado", "Sector", "Funcion", "Plan horario",
+        "Entrada teorica", "Salida teorica", "Entrada real", "Salida real",
         "Horas trabajadas", "Horas extras", "Estado", "Horas autorizadas", "Usuario cambio",
         "Fecha cambio", "Observacion", "Cargado SAP", "Justificacion", "Horas preautorizadas",
     ]
     ws.append(headers)
     for row in rows:
         ws.append([row.get(key, "") for key in (
-            "fecha", "legajo", "empleado", "sector", "funcion", "ph", "inicio_real", "fin_real",
+            "fecha", "legajo", "empleado", "sector", "funcion", "ph", "inicio_teorico", "fin_teorico",
+            "inicio_real", "fin_real",
             "horas_trabajadas", "horas_extras_detectadas", "estado", "horas_autorizadas",
             "usuario_cambio", "fecha_cambio", "observacion", "cargado_sap", "justificacion", "horas_preautorizadas",
         )])
@@ -1085,7 +1102,7 @@ def _excel(rows: list[dict[str, Any]]) -> io.BytesIO:
     for cell in ws[1]:
         cell.font = Font(bold=True, color="FFFFFF")
         cell.fill = PatternFill("solid", fgColor="1F7A4D")
-    for i, width in enumerate([13, 12, 28, 24, 24, 18, 14, 14, 18, 16, 18, 18, 18, 20, 42, 14], 1):
+    for i, width in enumerate([13, 12, 28, 24, 24, 18, 16, 16, 16, 16, 18, 16, 22, 18, 18, 20, 42, 14, 42, 18], 1):
         ws.column_dimensions[get_column_letter(i)].width = width
     ws.freeze_panes = "C2"
     ws.auto_filter.ref = ws.dimensions

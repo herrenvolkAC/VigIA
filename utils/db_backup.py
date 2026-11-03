@@ -21,6 +21,7 @@ from db.plantel_optimo import PLANTEL_OPTIMO_DB_PATH
 from db.schema import DB_PATH
 from routers.analisis_premio_productividad import PREMIO_DB_PATH
 from routers.simulador_operativo import SIMULADOR_DB_PATH
+from routers.proyectos import DB_PATH as PROYECTOS_DB_PATH
 from utils.usage_log import write_usage_event
 
 
@@ -99,6 +100,7 @@ def configured_db_paths() -> list[tuple[str, Path]]:
         ("plantel_optimo.db", PLANTEL_OPTIMO_DB_PATH),
         ("premio_productividad.db", PREMIO_DB_PATH),
         ("simulador_operativo.db", SIMULADOR_DB_PATH),
+        ("proyectos.db", PROYECTOS_DB_PATH),
     ]
     seen: set[Path] = set()
     result: list[tuple[str, Path]] = []

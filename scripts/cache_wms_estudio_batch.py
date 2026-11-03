@@ -16,6 +16,7 @@ from dotenv import load_dotenv
 
 load_dotenv(ROOT / '.env', override=True)
 from routers.analisis_premio_productividad import _query_oracle
+from scripts.cache_clark_produccion import update_day as update_clark_day
 
 DB = ROOT / 'datos' / 'laboratorio_premios.db'
 RUN_PREFIX = 'ETAPA_AGOSTO_2026_SIN_FILTRO_ID_R1_'
@@ -101,6 +102,10 @@ def main() -> None:
                         GROUP BY fecha,legajo,desc_funcion,division,sector''', (run_id,))
                     db.execute('''UPDATE lab_cache_wms_batch SET estado='OK',filas=?,legajos=?,finalizado_at=?,error=''
                                   WHERE fecha=?''', (len(rows), legajos, datetime.now().isoformat(timespec='seconds'), fecha))
+            # La cantidad de etiquetas del detalle no sustituye la producción
+            # de la cabecera para Clark. Se actualiza y concilia por separado.
+            clark = update_clark_day(fecha, run_id)
+            print(fecha, f"CLARK CAB OK etapas={clark['etapas']} producción={clark['produccion_real']:,.3f}", flush=True)
             print(fecha, f'OK filas={len(rows)} legajos={legajos}', flush=True)
         except Exception as exc:
             with sqlite3.connect(DB, timeout=30) as db:

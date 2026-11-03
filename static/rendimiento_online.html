@@ -84,6 +84,7 @@
     <div class="tabs" role="tablist" aria-label="Seccion principal">
       <button class="tab-btn active" id="main-tab-online" type="button" onclick="setMainSection('online')">Actividad online</button>
       <button class="tab-btn" id="main-tab-historico" type="button" onclick="setMainSection('historico')">Historico</button>
+      <button class="tab-btn" id="main-tab-produccion" type="button" onclick="setMainSection('produccion')">Producción</button>
     </div>
 
     <section id="online-panel">
@@ -333,6 +334,18 @@
         </section>
       </section>
       </section>
+    </section>
+    <section id="production-panel" class="hidden" aria-label="Producción de Picking">
+      <div class="hero"><div><div class="kicker">Picking · Histórico</div><h2 class="hero-title">Producción</h2><div class="hero-sub">Consulta los bultos preparados por rango de fechas, división y sector (máximo dos meses). Fuente: producción real de etapas de Picking del histórico local.</div></div></div>
+      <div class="toolbar" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr))">
+        <label class="field"><span class="label">Inicio</span><input id="prod-from" type="date" onchange="resetProduction()"></label>
+        <label class="field"><span class="label">Fin</span><input id="prod-to" type="date" onchange="resetProduction()"></label>
+        <label class="field"><span class="label">División</span><select id="prod-division" onchange="productionSectors(); renderProduction()"><option value="">Todas</option></select></label>
+        <label class="field"><span class="label">Sector</span><select id="prod-sector" onchange="renderProduction()"><option value="">Todos</option></select></label>
+        <button class="primary-btn" id="prod-load" onclick="loadProduction()">Consultar</button>
+      </div>
+      <div id="prod-status" class="status" role="status" style="margin-bottom:12px">Selecciona inicio y fin y consulta la producción (máximo dos meses).</div>
+      <div id="prod-results"><div class="empty">Consulta un rango de fechas para ver la producción.</div></div>
     </section>
   </main>
 </div>
@@ -635,12 +648,117 @@
     setPanelCollapsed(id, !panel.classList.contains('collapsed'));
   }
 
+  let productionData = null;
+  let productionRequest = 0;
+
+  function resetProduction() {
+    productionRequest++;
+    productionData = null;
+    $('prod-division').innerHTML = '<option value="">Todas</option>';
+    $('prod-sector').innerHTML = '<option value="">Todos</option>';
+    $('prod-results').innerHTML = '<div class="empty">Consulta un rango de fechas para ver la producción.</div>';
+    $('prod-status').textContent = 'Selecciona inicio y fin y consulta la producción (máximo dos meses).';
+    $('prod-status').classList.remove('error');
+    $('prod-load').disabled = false;
+  }
+
+  function productionSectors() {
+    const previous = $('prod-sector').value;
+    const division = $('prod-division').value;
+    const sectors = [...new Set((productionData?.detalle || []).filter(r => !division || r.division === division).map(r => r.sector))].sort();
+    $('prod-sector').innerHTML = '<option value="">Todos</option>' + sectors.map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join('');
+    if (sectors.includes(previous)) $('prod-sector').value = previous;
+  }
+
+  async function loadProduction() {
+    const from = $('prod-from').value;
+    const to = $('prod-to').value;
+    const start = new Date(`${from}T00:00:00`);
+    const limit = new Date(start.getFullYear(), start.getMonth() + 2, 1);
+    limit.setDate(Math.min(start.getDate(), new Date(limit.getFullYear(), limit.getMonth() + 1, 0).getDate()));
+    limit.setDate(limit.getDate() - 1);
+    const end = new Date(`${to}T00:00:00`);
+    if (!from || !to || !Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || to < from || end > limit) {
+      $('prod-status').textContent = 'Selecciona inicio y fin válidos, en orden y con un rango máximo de dos meses.';
+      $('prod-status').classList.add('error');
+      return;
+    }
+    const request = ++productionRequest;
+    $('prod-load').disabled = true;
+    $('prod-status').classList.remove('error');
+    $('prod-status').textContent = 'Consultando producción del histórico local…';
+    $('prod-results').innerHTML = '';
+    try {
+      const res = await fetch(`/api/rendimiento-online/produccion?${new URLSearchParams({fecha_desde:from, fecha_hasta:to})}`, {credentials:'same-origin'});
+      const data = await res.json();
+      if (request !== productionRequest) return;
+      if (!res.ok) throw new Error(data.detail || 'No se pudo consultar la producción.');
+      productionData = data;
+      const previous = $('prod-division').value;
+      const divisions = [...new Set(data.detalle.map(r => r.division))].sort();
+      $('prod-division').innerHTML = '<option value="">Todas</option>' + divisions.map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join('');
+      if (divisions.includes(previous)) $('prod-division').value = previous;
+      productionSectors();
+      renderProduction();
+    } catch (err) {
+      if (request !== productionRequest) return;
+      productionData = null;
+      $('prod-status').textContent = err.message || 'Error al consultar producción.';
+      $('prod-status').classList.add('error');
+    } finally {
+      if (request === productionRequest) $('prod-load').disabled = false;
+    }
+  }
+
+  function renderProduction() {
+    if (!productionData) return;
+    const division = $('prod-division').value;
+    const sector = $('prod-sector').value;
+    const rows = productionData.detalle.filter(r => (!division || r.division === division) && (!sector || r.sector === sector));
+    const missing = productionData.dias_faltantes;
+    const loaded = productionData.dias_cargados;
+    const total = rows.reduce((sum, r) => sum + Number(r.bultos || 0), 0);
+    const daily = new Map();
+    rows.forEach(r => daily.set(r.fecha, (daily.get(r.fecha) || 0) + Number(r.bultos || 0)));
+    const partial = missing.length > 0;
+    $('prod-status').textContent = partial
+      ? `Total parcial: ${loaded.length} de ${loaded.length + missing.length} días cargados. Faltan cargas del histórico; no se consideran días con producción cero.`
+      : `Rango completo: ${loaded.length} días cargados en el histórico local.`;
+    $('prod-status').classList.remove('error');
+    $('prod-results').innerHTML = `
+      <div class="analysis-kpis" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr))">
+        <div class="analysis-kpi"><div class="analysis-kpi-label">Bultos preparados${partial ? ' · parcial' : ''}</div><div class="analysis-kpi-value">${loaded.length ? num(total) : '—'}</div></div>
+        <div class="analysis-kpi"><div class="analysis-kpi-label">Período</div><div class="ai-value">${esc(productionData.fecha_desde.split('-').reverse().join('/'))} al ${esc(productionData.fecha_hasta.split('-').reverse().join('/'))}</div><div class="card-sub">${esc(division || 'Todas las divisiones')} · ${esc(sector || 'Todos los sectores')}</div></div>
+        <div class="analysis-kpi"><div class="analysis-kpi-label">Días con producción</div><div class="analysis-kpi-value">${daily.size}</div></div>
+      </div>
+      ${!loaded.length ? '<div class="empty">No hay cargas para este rango. Consulta la recarga del histórico con un administrador.</div>' : `
+      ${!rows.length ? '<div class="empty">Sin producción registrada para los filtros seleccionados en los días cargados.</div>' : ''}
+      <section class="panel"><div class="panel-head"><div class="panel-title">Producción diaria · Picking</div></div>
+      <div class="table-wrap"><table style="min-width:320px"><thead><tr><th>Fecha</th><th class="num">Bultos preparados</th></tr></thead><tbody>
+      ${loaded.map(day => `<tr><td class="mono">${esc(day.split('-').reverse().join('/'))}</td><td class="num mono">${num(daily.get(day) || 0)}</td></tr>`).join('')}
+      </tbody><tfoot><tr><th>Total${partial ? ' parcial' : ''}</th><th class="num">${num(total)}</th></tr></tfoot></table></div></section>`}
+      ${partial ? `<details class="panel"><summary class="panel-head">Días sin carga (${missing.length})</summary><div class="panel-body mono">${missing.map(d => esc(d.split('-').reverse().join('/'))).join(' · ')}</div></details>` : ''}`;
+  }
+
   function setMainSection(next) {
-    mainSection = next === 'historico' ? 'historico' : 'online';
+    mainSection = ['historico', 'produccion'].includes(next) ? next : 'online';
     $('main-tab-online')?.classList.toggle('active', mainSection === 'online');
     $('main-tab-historico')?.classList.toggle('active', mainSection === 'historico');
     $('online-panel')?.classList.toggle('hidden', mainSection !== 'online');
     $('analysis-panel')?.classList.toggle('hidden', mainSection !== 'historico');
+    $('main-tab-produccion').classList.toggle('active', mainSection === 'produccion');
+    $('production-panel').classList.toggle('hidden', mainSection !== 'produccion');
+    if (mainSection === 'produccion') {
+      if (!$('prod-from').value) {
+        const now = new Date();
+        now.setDate(1);
+        now.setMonth(now.getMonth() - 1);
+        const prefix = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`;
+        $('prod-from').value = `${prefix}-01`;
+        $('prod-to').value = `${prefix}-${new Date(now.getFullYear(), now.getMonth()+1, 0).getDate()}`;
+      }
+      return;
+    }
     if (mainSection === 'historico') {
       initHistoricDefaults();
       renderHistoricAnalysis();

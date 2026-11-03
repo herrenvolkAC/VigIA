@@ -19,6 +19,7 @@ from pydantic import BaseModel
 
 from db.rendimiento_historico import (
     get_analysis as get_historic_analysis,
+    get_production,
     get_run as get_historic_run,
     init_rendimiento_historico_db,
     save_day_cache,
@@ -1291,6 +1292,28 @@ async def get_tablero(turno: str = Query("manana")):
         raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"No se pudo calcular rendimiento online: {exc}") from exc
+
+
+@router.get("/produccion")
+async def get_produccion(fecha_desde: str = Query(...), fecha_hasta: str = Query(...)):
+    from calendar import monthrange
+
+    try:
+        start = datetime.strptime(fecha_desde, "%Y-%m-%d")
+        end = datetime.strptime(fecha_hasta, "%Y-%m-%d")
+        if start.strftime("%Y-%m-%d") != fecha_desde or end.strftime("%Y-%m-%d") != fecha_hasta:
+            raise ValueError("Formato invalido")
+        target_month = start.month + 2
+        year = start.year + (target_month - 1) // 12
+        month = (target_month - 1) % 12 + 1
+        limit = start.replace(year=year, month=month, day=min(start.day, monthrange(year, month)[1])) - timedelta(days=1)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Selecciona fechas validas (AAAA-MM-DD).") from exc
+    if end < start:
+        raise HTTPException(status_code=400, detail="La fecha de fin debe ser igual o posterior al inicio.")
+    if end > limit:
+        raise HTTPException(status_code=400, detail="El rango no puede superar dos meses desde la fecha de inicio.")
+    return await get_production(fecha_desde=start.date().isoformat(), fecha_hasta=end.date().isoformat())
 
 
 @router.get("/historico/analisis")

@@ -37,6 +37,7 @@ from routers.gestion_operativa import router as gestion_operativa_router
 from routers.gestion_operativa import start_daily_auto_scheduler, stop_daily_auto_scheduler
 from routers.herramientas import router as herramientas_router
 from routers.horas_extras import init_horas_extras_db, router as horas_extras_router
+from routers.proyectos import init_proyectos_db, router as proyectos_router
 from routers.casos import router as casos_router, start_forms_import_monitor, stop_forms_import_monitor
 from routers.recepcion import router as recepcion_router
 from routers.historia_oracle import router as historia_oracle_router
@@ -116,6 +117,7 @@ async def lifespan(app: FastAPI):
     await init_premio_productividad_db()
     await init_torre_control_db()
     await init_horas_extras_db()
+    await init_proyectos_db()
     await ensure_bootstrap_admin()
     ensure_usage_events_schema()
     cleanup_old_usage_logs()
@@ -169,6 +171,7 @@ app.include_router(plantel_operativo_router)
 app.include_router(gestion_operativa_router)
 app.include_router(herramientas_router)
 app.include_router(horas_extras_router)
+app.include_router(proyectos_router)
 app.include_router(casos_router)
 app.include_router(recepcion_router)
 app.include_router(historia_oracle_router)
@@ -244,6 +247,7 @@ PROTECTED_API_PREFIXES = (
     "/api/checklist-tareas",
     "/api/herramientas",
     "/api/horas-extras",
+    "/api/proyectos",
 )
 ADMIN_PAGE_PATHS = {
     "/admin/dispositivos",
@@ -298,6 +302,8 @@ PAGE_MODULES = {
     "/checklist-tareas.html": "checklist_tareas",
     "/herramientas": "generales",
     "/herramientas.html": "generales",
+    "/proyectos": "proyectos",
+    "/proyectos.html": "proyectos",
     "/horas-extras": "horas_extras",
     "/horas-extras.html": "horas_extras",
     "/reposicion": "reposicion",
@@ -325,6 +331,7 @@ API_MODULE_PREFIXES = (
     ("/api/checklist-tareas", "checklist_tareas"),
     ("/api/herramientas", "generales"),
     ("/api/horas-extras", "horas_extras"),
+    ("/api/proyectos", "proyectos"),
 )
 
 
@@ -572,6 +579,12 @@ async def page_horas_extras():
         STATIC_DIR / "horas_extras.html",
         headers={"Cache-Control": "no-store, max-age=0"},
     )
+
+@app.get("/proyectos.html", include_in_schema=False)
+@app.get("/proyectos", include_in_schema=False)
+async def page_proyectos():
+    return FileResponse(STATIC_DIR / "proyectos.html", headers={"Cache-Control": "no-store, max-age=0"})
+
 
 @app.get("/admin/dispositivos.html", include_in_schema=False)
 @app.get("/admin/dispositivos",      include_in_schema=False)

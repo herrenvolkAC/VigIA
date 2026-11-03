@@ -38,7 +38,7 @@ async def test():
   rows=await _consolidate_excel_rows([{'hojaruta':'1967463','cantidad':1008,'fecha_viaje':'2026-09-06'}],raw)
   assert rows[0]['cantidad']==1008 and rows[0]['km_al_100']==236
   assert rows[0]['km_oracle_al_100']==236 and rows[0]['km_oracle_total']==1028
-  assert rows[0]['porcentaje_global_100']==22.9572
+  assert rows[0]['porcentaje_global_100']==22.9358
   result=await recalcular_excel(ExcelRecalcularRequest(rows=rows));assert result['rows'][0]['km_al_100']==236
   multi_row={'hojaruta':'1965921','cantidad':670,'fesalida':'2026-09-05T08:00:00','fevuelta':'2026-09-05T14:00:00','nombre':'Test','nrodoc':'1','sucursales':multi}
   multi_result=await recalcular_excel(ExcelRecalcularRequest(rows=[multi_row]))

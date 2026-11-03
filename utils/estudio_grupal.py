@@ -219,7 +219,9 @@ def calcular_grupal(personas, jornadas, produccion, parametros, operaciones, rel
                 acts_productivos = [
                     r for r in acts
                     if alias(texto(r.get('desc_funcion')).upper()) not in operaciones_sin_produccion
-                    and any(Decimal(str(r.get(columna, 0) or 0)) > 0 for columna in columnas.values())
+                    and (Decimal(str(r.get('produccion_real', 0) or 0)) > 0
+                         if alias(texto(r.get('desc_funcion')).upper()) == 'CLARK'
+                         else any(Decimal(str(r.get(columna, 0) or 0)) > 0 for columna in columnas.values()))
                 ]
                 presente_sin_actividad_productiva = confirmado and presente and not acts_productivos
                 sin_pv_ni_actividad_productiva = not records and not acts_productivos
@@ -264,8 +266,12 @@ def calcular_grupal(personas, jornadas, produccion, parametros, operaciones, rel
                     motivos_polivalencia.append('Cambio de división')
                 detalle_polivalencia = sorted(set(ops_configuradas + cambios_funcion +
                                                   [f'DIVISION {division_label(item)}' for item in cambios_division]))
-                producida = sum(Decimal(str(r.get(columnas.get(unidad, ''), 0) or 0))
-                               for r in acts if texto(r['desc_funcion']).upper() in componentes)
+                if operacion.upper() == 'CLARK':
+                    producida = sum(Decimal(str(r.get('produccion_real', 0) or 0))
+                                    for r in acts if texto(r['desc_funcion']).upper() in componentes)
+                else:
+                    producida = sum(Decimal(str(r.get(columnas.get(unidad, ''), 0) or 0))
+                                    for r in acts if texto(r['desc_funcion']).upper() in componentes)
                 computable = producida if aplica_grupo and confirmado and presente and not polivalente else Decimal(0)
                 sin_registro = not records and not acts
                 if pv_no_computable or presente_sin_actividad_productiva or sin_pv_ni_actividad_productiva:

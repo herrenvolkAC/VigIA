@@ -240,6 +240,9 @@ def attach_polivalency_summaries(report):
 
     for profile in report['perfiles']:
         poly_rows = grouped.get(row_key(profile), [])
+        if profile.get('nomina_productiva'):
+            in_scope = set(profile['nomina_productiva'].get('legajos_productivos', []))
+            poly_rows = [row for row in poly_rows if str(row.get('legajo')) in in_scope]
         event_keys = {(str(row.get('legajo')), row.get('fecha')) for row in poly_rows}
         origins, reasons = Counter(), Counter()
         for row in poly_rows:

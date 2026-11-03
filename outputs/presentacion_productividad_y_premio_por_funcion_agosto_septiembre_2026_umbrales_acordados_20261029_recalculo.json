@@ -1,0 +1,122 @@
+{
+  "ok": true,
+  "auditoria": "2026-10-29T19:15:49-03:00",
+  "periodo": "2026-08-01 / 2026-09-30",
+  "cache_grupal_calculado_at": "2026-10-29 22:16:18",
+  "caches": {
+    "perfiles_en_informe": 17,
+    "operaciones_en_presentacion": 14,
+    "filas_cache_individual": 433094
+  },
+  "umbrales_actualizados": [
+    {
+      "perfil": [
+        "CD-SECOS - ZONA 1",
+        "CARGADOR DE SECOS",
+        "PALETS OPERADOS",
+        "1,6"
+      ],
+      "objetivo": 140
+    },
+    {
+      "perfil": [
+        "CD-SECOS - ZONA 1",
+        "RECEPCIONISTA",
+        "RECEPCION",
+        "1"
+      ],
+      "objetivo": 100
+    },
+    {
+      "perfil": [
+        "CD-SECOS - ZONA 2",
+        "RECEPCIONISTA DE SECO",
+        "RECEPCION",
+        "1"
+      ],
+      "objetivo": 100
+    },
+    {
+      "perfil": [
+        "CD-NOA",
+        "ARMADOR",
+        "ARMADO",
+        "6"
+      ],
+      "objetivo": 850
+    },
+    {
+      "perfil": [
+        "CD-NOA",
+        "AUTOELEVADORISTA ARMADO Y GUARDADO NOA",
+        "CLARK",
+        "6"
+      ],
+      "objetivo": 120
+    },
+    {
+      "perfil": [
+        "CD-NOA",
+        "RECEPCIONISTA",
+        "RECEPCION",
+        "6"
+      ],
+      "objetivo": 80
+    },
+    {
+      "perfil": [
+        "CD-REFRIGERADOS",
+        "AUTOELEVADORISTA (REFRIG)",
+        "CLARK",
+        "2,4"
+      ],
+      "objetivo": 160
+    },
+    {
+      "perfil": [
+        "CD-REFRIGERADOS",
+        "CLARK CONGELADOS",
+        "CLARK",
+        "2,4"
+      ],
+      "objetivo": 80
+    },
+    {
+      "perfil": [
+        "CD-REFRIGERADOS",
+        "CARGADOR (REFRIG)",
+        "PALETS OPERADOS",
+        "2,4"
+      ],
+      "objetivo": 100
+    }
+  ],
+  "noa_armado": {
+    "umbral": 850,
+    "niveles_individuales": [
+      935,
+      982,
+      1080,
+      1242,
+      1491
+    ]
+  },
+  "recepcion_secos": {
+    "objetivo": 100,
+    "productivos": 15,
+    "nomina_atada": 9,
+    "legajo_57686_excluido_del_html": true
+  },
+  "sin_cambio": [
+    "NOA Clamp",
+    "Refrigerados Recepción/camada",
+    "Control",
+    "alternativa NOA Armado 800"
+  ],
+  "pool_actual_centavos": 11650953408,
+  "pool_propuesto_centavos": 11650953408,
+  "modales_escala_actual_y_propuesta": 19,
+  "html": "C:\\Ingenieria\\VigIA\\outputs\\presentacion_productividad_y_premio_por_funcion_agosto_septiembre_2026_umbrales_acordados_20261029.html",
+  "json": "C:\\Ingenieria\\VigIA\\outputs\\presentacion_productividad_y_premio_por_funcion_agosto_septiembre_2026_umbrales_acordados_20261029.json",
+  "respaldo_cache_previo_en_auditoria": true
+}

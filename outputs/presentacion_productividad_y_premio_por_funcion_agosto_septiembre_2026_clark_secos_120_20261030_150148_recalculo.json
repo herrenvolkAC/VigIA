@@ -1,0 +1,65 @@
+{
+  "ok": true,
+  "periodo": [
+    "2026-08-01",
+    "2026-09-30"
+  ],
+  "html": "C:\\Ingenieria\\VigIA\\outputs\\presentacion_productividad_y_premio_por_funcion_agosto_septiembre_2026_clark_secos_120_20261030_150148.html",
+  "json": "C:\\Ingenieria\\VigIA\\outputs\\presentacion_productividad_y_premio_por_funcion_agosto_septiembre_2026_clark_secos_120_20261030_150148.json",
+  "backup": "C:\\Ingenieria\\VigIA\\outputs\\backup_clark_secos_pre_120_20261030_150148.json.gz",
+  "perfiles": 17,
+  "escenarios": 14,
+  "hojas_html": 29,
+  "bolsa_delta_total_centavos": 0,
+  "clark_secos": {
+    "objetivo": 120,
+    "niveles_individuales_desde": [
+      132,
+      139,
+      153,
+      176,
+      211
+    ],
+    "niveles_por_turno_y_zona": 30,
+    "premios_individuales_preservados": true,
+    "perfiles": [
+      {
+        "sector": "CD-SECOS - ZONA 1",
+        "objetivo": 120.0,
+        "dias_cumple": 5,
+        "dias": 43,
+        "actual_centavos": 737494187,
+        "propuesto_centavos": 423752108,
+        "legajos_mas": 3,
+        "legajos_menos": 30
+      },
+      {
+        "sector": "CD-SECOS - ZONA 2",
+        "objetivo": 120.0,
+        "dias_cumple": 9,
+        "dias": 43,
+        "actual_centavos": 571282892,
+        "propuesto_centavos": 885024971,
+        "legajos_mas": 22,
+        "legajos_menos": 0
+      }
+    ]
+  },
+  "cache_grupal_calculado_at": "2026-10-30 18:02:01",
+  "evaluaciones_periodo": 498923,
+  "recalculo_grupal": {
+    "filas_nivel_2": 3111,
+    "filas_nivel_3": 22204
+  },
+  "recalculo_individual": {
+    "ok": true,
+    "filas_procesadas": 498923,
+    "filas_evaluadas": 7949,
+    "filas_pendientes": 490974,
+    "premio_individual_nuevo": 45852437.28,
+    "fecha_desde": "2026-08-01",
+    "fecha_hasta": "2026-09-30",
+    "cache_reemplazado": true,
+    "snapshot_tablas": "2026-08-01"
+  }
+}

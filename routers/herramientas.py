@@ -1150,8 +1150,15 @@ def _calculate_route_payment(stops, start, end, holidays, arrival_override=None,
                        'hasta':right.isoformat(),'km_oracle':km,'porcentaje_real':round(ratio,4),
                        'porcentaje_pago':percent,'km_al_100':int(round(amount))})
     oracle_total = sum(float(r.get('km_oracle') or 0) for r in detail)
+    # El porcentaje global debe calcularse antes de convertir cada tramo a
+    # entero; de lo contrario 289,43 + 340 se transforma en 629 y aparenta
+    # ser menor que 629,43 aunque ambos tramos estén al 100%.
+    oracle_100_precise = sum(
+        float(r.get('km_oracle') or 0) * float(r.get('porcentaje_pago') or 0) / 100
+        for r in detail
+    )
     oracle_100 = sum(r['km_al_100'] for r in detail)
-    global_percent = _exact_pay_percent((oracle_100 * 100 / oracle_total) if oracle_total else 0)
+    global_percent = _exact_pay_percent((oracle_100_precise * 100 / oracle_total) if oracle_total else 0)
     return {
         'km_al_100': int(round(oracle_100)),
         'km_revision': '',
@@ -1172,7 +1179,15 @@ def _apply_excel_km_payment(row: dict[str, Any], payment: dict[str, Any]) -> dic
         excel_km = 0.0
     oracle_total = float(result.get('km_oracle_total') or 0)
     oracle_100 = float(result.get('km_oracle_al_100') or result.get('km_al_100') or 0)
-    percent = _exact_pay_percent((oracle_100 * 100 / oracle_total) if oracle_total else 0)
+    tramos = result.get('km_tramos') or []
+    if tramos and all(float(item.get('porcentaje_pago') or 0) >= 100 for item in tramos):
+        percent = 100.0
+    else:
+        precise_100 = sum(
+            float(item.get('km_oracle') or 0) * float(item.get('porcentaje_pago') or 0) / 100
+            for item in tramos
+        )
+        percent = _exact_pay_percent((precise_100 * 100 / oracle_total) if oracle_total else 0)
     result['porcentaje_global_100'] = percent
     if percent >= 100:
         result['km_al_100'] = int(round(excel_km))

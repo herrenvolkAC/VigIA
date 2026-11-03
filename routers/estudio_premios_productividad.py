@@ -87,6 +87,25 @@ async def _catalogo_divisiones(db) -> list[dict[str, str]]:
 async def _ensure_config(db):
     await db.execute('CREATE INDEX IF NOT EXISTS idx_lab_cache_agrupado_desc_funcion ON lab_cache_agrupado(desc_funcion)')
     await db.execute('CREATE INDEX IF NOT EXISTS idx_lab_etapa_raw_fecha_legajo ON lab_etapa_detalle_raw(fecha,legajo)')
+    # Clark uses the stage header's production metric; pallet labels remain
+    # separately available for audit and drill-down.
+    async with db.execute('PRAGMA table_info(lab_cache_agrupado)') as cur:
+        columnas_cache_agrupado = {row[1] for row in await cur.fetchall()}
+    if 'produccion_real' not in columnas_cache_agrupado:
+        await db.execute('ALTER TABLE lab_cache_agrupado ADD COLUMN produccion_real REAL')
+    await db.execute('''CREATE TABLE IF NOT EXISTS lab_cache_clark_cab_raw(
+        run_id TEXT NOT NULL, fecha TEXT NOT NULL, id_dia_laboral TEXT NOT NULL DEFAULT '',
+        legajo TEXT NOT NULL, id_etapa TEXT NOT NULL, cod_funcion TEXT NOT NULL DEFAULT '',
+        desc_funcion TEXT NOT NULL DEFAULT '', division TEXT NOT NULL DEFAULT '',
+        sector TEXT NOT NULL DEFAULT '', fyhini TEXT, fyhfin TEXT,
+        produccion_real REAL NOT NULL DEFAULT 0, raw_json TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY(run_id,id_etapa))''')
+    await db.execute('CREATE INDEX IF NOT EXISTS idx_clark_cab_fecha_legajo ON lab_cache_clark_cab_raw(fecha,legajo)')
+    await db.execute('''CREATE TABLE IF NOT EXISTS lab_cache_clark_cab_estado(
+        fecha TEXT PRIMARY KEY, run_id TEXT NOT NULL, estado TEXT NOT NULL,
+        etapas INTEGER NOT NULL DEFAULT 0, grupos_cache INTEGER NOT NULL DEFAULT 0,
+        produccion_real REAL NOT NULL DEFAULT 0, diferencias_grupos INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, detalle TEXT NOT NULL DEFAULT '')''')
     # El legajero operativo recibido para estos cinco casos conserva la
     # función genérica AUTOELEVADORISTA (REFRIG). La nómina validada por la
     # operación los identifica como Clark de congelados. Esta tabla es una
@@ -975,10 +994,10 @@ async def calculo_grupal(request: Request, fecha_desde: str='2026-08-01', fecha_
         snapshot = snapshot_row[0]
         async with db.execute("SELECT payload FROM lab_fuente_registro WHERE snapshot=? AND fuente='oracle.PV_DIA_LABORAL'", (snapshot,)) as cur:
             jornadas = [json.loads(r[0]) for r in await cur.fetchall()]
-        async with db.execute('''SELECT fecha,legajo,desc_funcion,division,sector,palets,plus,cantidad
+        async with db.execute('''SELECT fecha,legajo,desc_funcion,division,sector,palets,plus,cantidad,produccion_real
                 FROM lab_cache_agrupado WHERE fecha>=? AND fecha<=?
                 UNION ALL
-                SELECT fecha,legajo,desc_funcion,division,sector,palets,plus,cantidad
+                SELECT fecha,legajo,desc_funcion,division,sector,palets,plus,cantidad,NULL AS produccion_real
                 FROM (
                     SELECT fecha,legajo,desc_funcion,division,sector,palets,plus,cantidad,
                            ROW_NUMBER() OVER (
@@ -1904,10 +1923,10 @@ async def cache_agrupado(
         if not caches: return {"total": 0, "limit": limit, "offset": offset, "has_more": False, "rows": [], "filters": {"grupo_productivo": grupo_productivo.strip()}}
         predicate += " AND division IN (" + ",".join("?" for _ in caches) + ")"; args.extend(caches)
     desde_cache, hasta_cache = fecha_desde.replace('-', ''), fecha_hasta.replace('-', '')
-    rows_source = '''SELECT fecha,legajo,desc_funcion,division,sector,palets,plus,cantidad,peso,detalle_filas
+    rows_source = '''SELECT fecha,legajo,desc_funcion,division,sector,palets,plus,cantidad,peso,detalle_filas,produccion_real
         FROM lab_cache_agrupado WHERE fecha>=? AND fecha<=?
         UNION ALL
-        SELECT fecha,legajo,desc_funcion,division,sector,palets,plus,cantidad,peso,detalle_filas
+        SELECT fecha,legajo,desc_funcion,division,sector,palets,plus,cantidad,peso,detalle_filas,NULL AS produccion_real
         FROM (
             SELECT fecha,legajo,desc_funcion,division,sector,palets,plus,cantidad,peso,detalle_filas,
                    ROW_NUMBER() OVER (
@@ -1949,7 +1968,7 @@ async def cache_agrupado(
             page_clause = ""
             page_args = (*source_args, *args)
             async with db.execute(f"""SELECT w.fecha, w.legajo, w.desc_funcion, w.division, w.sector,
-                    w.palets, w.plus, w.cantidad, w.peso, w.detalle_filas,
+                    w.palets, w.plus, w.cantidad, w.peso, w.detalle_filas,w.produccion_real,
                     COALESCE(pers.nombre,'') nombre,COALESCE(pers.sector_legajero,'') sector_legajero,
                     COALESCE(pers.funcion_legajero,'') funcion_legajero {grouped_legajero}
                     ORDER BY w.fecha, w.legajo, UPPER(TRIM(w.desc_funcion)){page_clause}""", page_args) as cur:
@@ -2042,7 +2061,8 @@ async def cache_agrupado(
             unidad_componentes = {str(item.get('unidad_medida') or '').strip().upper() for item in componentes
                                   if str(item.get('unidad_medida') or '').strip()}
             unidad_compuesta = next(iter(unidad_componentes)) if len(unidad_componentes) == 1 else 'PALET'
-            columna_compuesta = {'PALET': 'palets', 'BULTO': 'cantidad', 'PLU': 'plus', 'HUECO': 'plus'}.get(unidad_compuesta, 'palets')
+            columna_compuesta = ('produccion_real' if operacion_compuesta == 'CLARK' else
+                {'PALET': 'palets', 'BULTO': 'cantidad', 'PLU': 'plus', 'HUECO': 'plus'}.get(unidad_compuesta, 'palets'))
             funciones = {str(item.get('funcion_wms') or '').strip().upper() for item in componentes}
             acumuladas: dict[tuple[str, str], dict[str, Any]] = {}
             for row in rows:
@@ -2052,10 +2072,15 @@ async def cache_agrupado(
                 total_compuesto = acumuladas.setdefault(clave, {'fecha': row['fecha'], 'legajo': row['legajo'],
                     'desc_funcion': operacion_compuesta, 'division': '', 'sector': '*',
                     'palets': 0.0, 'plus': 0, 'cantidad': 0, 'peso': 0, 'detalle_filas': 0,
+                    'produccion_real': 0.0,
                     'nombre': row.get('nombre') or '',
                     'sector_legajero': row.get('sector_legajero') or '',
                     'funcion_legajero': row.get('funcion_legajero') or ''})
-                total_compuesto[columna_compuesta] += float(row.get(columna_compuesta) or 0)
+                if operacion_compuesta == 'CLARK':
+                    total_compuesto['palets'] += float(row.get('palets') or 0)
+                    total_compuesto['produccion_real'] += float(row.get('produccion_real') or 0)
+                else:
+                    total_compuesto[columna_compuesta] += float(row.get(columna_compuesta) or 0)
                 total_compuesto['detalle_filas'] += float(row.get('detalle_filas') or 0)
             rows.extend(acumuladas.values())
         division_grupo = {}
@@ -2143,8 +2168,9 @@ async def cache_agrupado(
             grupo_escala = str(row.get('sector_legajero') or '').strip()
         if operacion.upper() == "TRASLADOS" and not unidad:
             unidad = "PALET"
-        unidades = {"PALET": row.get("palets"), "PLU": row.get("plus"),
-                    "BULTO": row.get("cantidad")}.get(unidad)
+        unidades = (row.get('produccion_real') if operacion.upper() == 'CLARK' else
+                    {"PALET": row.get("palets"), "PLU": row.get("plus"),
+                     "BULTO": row.get("cantidad")}.get(unidad))
         tramo_perfil = tramo_escala_perfil(row, operacion, unidades)
         if tramo_perfil:
             # Persistir el perfil evita que Armado quede asociado al sector
@@ -2194,7 +2220,7 @@ async def cache_agrupado(
             consolidated[key] = row.copy()
         else:
             target = consolidated[key]
-            for field in ("palets", "plus", "cantidad", "peso", "detalle_filas", "unidades_evaluadas", "premio_nuevo"):
+            for field in ("palets", "plus", "cantidad", "peso", "detalle_filas", "produccion_real", "unidades_evaluadas", "premio_nuevo"):
                 if target.get(field) is not None and row.get(field) is not None:
                     target[field] = (float(target[field] or 0) + float(row[field] or 0))
             if target.get("evaluacion_estado") != "Evaluado" and row.get("evaluacion_estado") == "Evaluado":
@@ -2210,7 +2236,8 @@ async def cache_agrupado(
             # Ya se aplicó sobre el total de la operación compuesta. La tabla
             # histórica no debe reemplazar la escala nueva por perfil.
             continue
-        unidades = row.get("palets") if str(row.get("unidad_medida") or "").upper() == "PALET" else row.get("cantidad")
+        unidades = (row.get('produccion_real') if op == 'CLARK' else
+                    row.get("palets") if str(row.get("unidad_medida") or "").upper() == "PALET" else row.get("cantidad"))
         grupo = str(row.get("grupo_productivo") or "").upper()
         candidatos = [x for x in escalas if str(x.get("operacion") or "").upper() == op
                       and str(x.get("grupo_productivo") or "").upper() == grupo]
@@ -2927,7 +2954,7 @@ def _actividad_operacion(desc_funcion: Any) -> str:
         return 'ARMADO'
     if funcion in {'CARGA CAMION', 'CARGA REFRIGERADOS', 'TRASLADO', 'CARRETEO'}:
         return 'CARGA'
-    if funcion in {'GUARDAD', 'SURTIDO P.C', 'UBICAC.REAPRO', 'EXTRAC.REAPRO', 'EXTRAC. TRASP.'}:
+    if funcion in {'GUARDAD', 'SURTIDO P.C', 'UBICAC.REAPRO', 'EXTRAC.REAPRO', 'EXTRAC.TRASP', 'EXTRAC. TRASP.'}:
         return 'CLARK'
     if funcion in {'RECEPCION', 'REVISION', 'REVISIÓN'}:
         return 'RECEPCION'
@@ -2937,7 +2964,7 @@ def _actividad_operacion(desc_funcion: Any) -> str:
 ACTIVIDAD_OPERACION_SQL = """CASE
     WHEN UPPER(TRIM(COALESCE(w.desc_funcion,''))) = 'PICKIN' THEN 'ARMADO'
     WHEN UPPER(TRIM(COALESCE(w.desc_funcion,''))) IN ('CARGA CAMION','CARGA REFRIGERADOS','TRASLADO','CARRETEO') THEN 'CARGA'
-    WHEN UPPER(TRIM(COALESCE(w.desc_funcion,''))) IN ('GUARDAD','SURTIDO P.C','UBICAC.REAPRO','EXTRAC.REAPRO','EXTRAC. TRASP.') THEN 'CLARK'
+    WHEN UPPER(TRIM(COALESCE(w.desc_funcion,''))) IN ('GUARDAD','SURTIDO P.C','UBICAC.REAPRO','EXTRAC.REAPRO','EXTRAC.TRASP','EXTRAC. TRASP.') THEN 'CLARK'
     WHEN UPPER(TRIM(COALESCE(w.desc_funcion,''))) IN ('RECEPCION','REVISION','REVISIÓN') THEN 'RECEPCION'
     ELSE UPPER(TRIM(COALESCE(w.desc_funcion,'')))
 END"""
@@ -3020,6 +3047,9 @@ async def _ensure_actividad_duracion_cache(desde: str, hasta: str) -> None:
 async def resumen_legajo_actividad_catalogo(request: Request):
     """Operaciones disponibles para consultar actividad productiva."""
     await _admin(request)
+    async with aiosqlite.connect(LAB_CACHE_DB_PATH) as ensure_db:
+        await _ensure_config(ensure_db)
+        await ensure_db.commit()
     async with aiosqlite.connect(LAB_CACHE_DB_PATH.as_uri() + '?mode=ro', uri=True) as db:
         async with db.execute(f'''
             SELECT operacion FROM (
@@ -3027,7 +3057,7 @@ async def resumen_legajo_actividad_catalogo(request: Request):
                 FROM lab_cache_agrupado w
                 WHERE TRIM(COALESCE(w.desc_funcion,'')) <> ''
                   AND UPPER(TRIM(COALESCE(w.desc_funcion,''))) NOT IN ('FICHADA ENTRADA','FIN DEL TURNO')
-                  AND (COALESCE(w.palets,0)<>0 OR COALESCE(w.cantidad,0)<>0 OR COALESCE(w.peso,0)<>0)
+                  AND (COALESCE(w.produccion_real,0)<>0 OR COALESCE(w.palets,0)<>0 OR COALESCE(w.cantidad,0)<>0 OR COALESCE(w.peso,0)<>0)
             )
             WHERE TRIM(COALESCE(operacion,'')) <> ''
             ORDER BY operacion
@@ -3062,6 +3092,7 @@ async def resumen_legajo_actividad_resumen(request: Request,
                    COUNT(DISTINCT CAST(w.legajo AS TEXT)) legajos_con_actividad,
                    COALESCE(SUM(w.cantidad),0) bultos,
                    COALESCE(SUM(w.palets),0) palets,
+                   COALESCE(SUM(w.produccion_real),0) produccion_real_cache,
                    COALESCE(SUM(w.detalle_filas),0) etapas,
                    COALESCE(MAX(tiempo.segundos_validos),0) segundos_validos,
                    COALESCE(MAX(tiempo.etapas_inconsistentes),0) etapas_inconsistentes
@@ -3079,12 +3110,14 @@ async def resumen_legajo_actividad_resumen(request: Request,
             WHERE w.fecha>=? AND w.fecha<=?
               AND TRIM(COALESCE(w.desc_funcion,'')) <> ''
               AND UPPER(TRIM(COALESCE(w.desc_funcion,''))) NOT IN ('FICHADA ENTRADA','FIN DEL TURNO')
-              AND (COALESCE(w.palets,0)<>0 OR COALESCE(w.cantidad,0)<>0 OR COALESCE(w.peso,0)<>0)
+              AND (COALESCE(w.produccion_real,0)<>0 OR COALESCE(w.palets,0)<>0 OR COALESCE(w.cantidad,0)<>0 OR COALESCE(w.peso,0)<>0)
             GROUP BY {ACTIVIDAD_OPERACION_SQL}, TRIM(COALESCE(w.division,''))
             HAVING (
                 {ACTIVIDAD_OPERACION_SQL} = 'ARMADO' AND COALESCE(SUM(w.cantidad),0) <> 0
             ) OR (
-                {ACTIVIDAD_OPERACION_SQL} IN ('CARGA','CLARK','RECEPCION') AND COALESCE(SUM(w.palets),0) <> 0
+                {ACTIVIDAD_OPERACION_SQL} IN ('CARGA','RECEPCION') AND COALESCE(SUM(w.palets),0) <> 0
+            ) OR (
+                {ACTIVIDAD_OPERACION_SQL} = 'CLARK' AND COALESCE(SUM(w.produccion_real),0) <> 0
             ) OR (
                 {ACTIVIDAD_OPERACION_SQL} NOT IN ('ARMADO','CARGA','CLARK','RECEPCION')
                 AND (COALESCE(SUM(w.cantidad),0) <> 0 OR COALESCE(SUM(w.palets),0) <> 0)
@@ -3102,7 +3135,7 @@ async def resumen_legajo_actividad_resumen(request: Request,
             produccion = bultos
             unidad = 'BULTO'
         elif operacion in {'CARGA', 'CLARK', 'RECEPCION'}:
-            produccion = palets
+            produccion = float(row.get('produccion_real_cache') or 0) if operacion == 'CLARK' else palets
             unidad = 'PALET'
         else:
             produccion = bultos if bultos else palets
@@ -3116,6 +3149,7 @@ async def resumen_legajo_actividad_resumen(request: Request,
             'unidad': unidad,
             'bultos': round(bultos, 3),
             'palets': round(palets, 3),
+            'etiquetas': round(palets, 3),
             'produccion_real': round(produccion, 3),
             'productividad_promedio': round(produccion / max(1, int(row.get('dias_con_actividad') or 0)), 3),
             'segundos_validos': int(round(float(row.get('segundos_validos') or 0))),
@@ -3175,6 +3209,7 @@ async def resumen_legajo_actividad(request: Request, legajo: str = '',
                    COALESCE(MAX(tiempo.segundos_validos),0) segundos_validos,
                    COALESCE(MAX(tiempo.etapas_inconsistentes),0) etapas_inconsistentes,
                    COALESCE(SUM(w.palets),0) palets,
+                   COALESCE(SUM(w.produccion_real),0) produccion_real_cache,
                    COALESCE(SUM(w.cantidad),0) cantidad,
                    COALESCE(SUM(w.peso),0) peso,
                    COALESCE(SUM(w.detalle_filas),0) etapas
@@ -3193,7 +3228,7 @@ async def resumen_legajo_actividad(request: Request, legajo: str = '',
                     WHERE fecha>=? AND fecha<=?
                       AND TRIM(COALESCE(w.desc_funcion,'')) <> ''
                       AND UPPER(TRIM(COALESCE(w.desc_funcion,''))) NOT IN ('FICHADA ENTRADA','FIN DEL TURNO')
-                      AND (COALESCE(w.palets,0)<>0 OR COALESCE(w.cantidad,0)<>0 OR COALESCE(w.peso,0)<>0)
+                      AND (COALESCE(w.produccion_real,0)<>0 OR COALESCE(w.palets,0)<>0 OR COALESCE(w.cantidad,0)<>0 OR COALESCE(w.peso,0)<>0)
                       AND {ACTIVIDAD_OPERACION_SQL} IN ('ARMADO','CARGA','CLARK','RECEPCION')
                       AND {ACTIVIDAD_OPERACION_SQL} <> ?
                     GROUP BY fecha, CAST(legajo AS TEXT), {ACTIVIDAD_OPERACION_SQL}
@@ -3208,14 +3243,16 @@ async def resumen_legajo_actividad(request: Request, legajo: str = '',
             WHERE w.fecha>=? AND w.fecha<=? {legajo_filter} {operacion_filter} {division_filter}
               AND TRIM(COALESCE(w.desc_funcion,'')) <> ''
               AND UPPER(TRIM(COALESCE(w.desc_funcion,''))) NOT IN ('FICHADA ENTRADA','FIN DEL TURNO')
-              AND (COALESCE(w.palets,0)<>0 OR COALESCE(w.cantidad,0)<>0 OR COALESCE(w.peso,0)<>0)
+              AND (COALESCE(w.produccion_real,0)<>0 OR COALESCE(w.palets,0)<>0 OR COALESCE(w.cantidad,0)<>0 OR COALESCE(w.peso,0)<>0)
             GROUP BY w.fecha, CAST(w.legajo AS TEXT), COALESCE(pers.nombre,''),
                      COALESCE(pers.sector_legajero,''), COALESCE(pers.funcion_legajero,''),
                      {ACTIVIDAD_OPERACION_SQL}, TRIM(COALESCE(w.division,'')), COALESCE(otras.otras_operaciones,'')
             HAVING (
                 {ACTIVIDAD_OPERACION_SQL} = 'ARMADO' AND COALESCE(SUM(w.cantidad),0) <> 0
             ) OR (
-                {ACTIVIDAD_OPERACION_SQL} IN ('CARGA','CLARK','RECEPCION') AND COALESCE(SUM(w.palets),0) <> 0
+                {ACTIVIDAD_OPERACION_SQL} IN ('CARGA','RECEPCION') AND COALESCE(SUM(w.palets),0) <> 0
+            ) OR (
+                {ACTIVIDAD_OPERACION_SQL} = 'CLARK' AND COALESCE(SUM(w.produccion_real),0) <> 0
             ) OR (
                 {ACTIVIDAD_OPERACION_SQL} NOT IN ('ARMADO','CARGA','CLARK','RECEPCION')
                 AND (COALESCE(SUM(w.cantidad),0) <> 0 OR COALESCE(SUM(w.palets),0) <> 0)
@@ -3240,7 +3277,7 @@ async def resumen_legajo_actividad(request: Request, legajo: str = '',
             produccion = cantidad
             unidad = 'BULTO'
         elif operacion_row in {'CARGA', 'CLARK', 'RECEPCION'}:
-            produccion = palets
+            produccion = float(row.get('produccion_real_cache') or 0) if operacion_row == 'CLARK' else palets
             unidad = 'PALET'
         else:
             produccion = cantidad if cantidad else palets
@@ -3261,6 +3298,8 @@ async def resumen_legajo_actividad(request: Request, legajo: str = '',
             'unidad': unidad,
             'bultos': round(cantidad, 3),
             'palets': round(palets, 3),
+            'etiquetas': round(palets, 3),
+            'produccion_real': round(produccion, 3),
             'peso': round(float(row.get('peso') or 0), 3),
             'segundos_validos': int(round(float(row.get('segundos_validos') or 0))),
             'etapas_inconsistentes_tiempo': int(row.get('etapas_inconsistentes') or 0),
@@ -3268,7 +3307,7 @@ async def resumen_legajo_actividad(request: Request, legajo: str = '',
         })
     return {'legajo': legajo, 'operacion': operacion, 'division': division, 'rows': rows, 'total': total, 'limit': limit, 'offset': offset,
             'has_more': offset + len(rows) < total,
-            'nota': 'Actividad productiva agrupada por fecha, legajo, operación y división; Producción real usa bultos para Armado y palets para Carga, Clark y Recepción.'}
+            'nota': 'Actividad agrupada por fecha, legajo, operación y división. Clark usa PRODUCCION_REAL de PV_ETAPA_CAB; las etiquetas de PV_ETAPA_DET se muestran aparte.'}
 
 
 @router.get("/propuesta-individual-carga")

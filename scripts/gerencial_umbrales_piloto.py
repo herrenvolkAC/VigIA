@@ -104,14 +104,22 @@ def integrated(report, profiles, ident, title, n, include_payroll=False, payroll
         payroll_button = f'<button class="detail-button payroll-open" data-open-payroll="{p["id"]}" aria-haspopup="dialog">Nómina y actividad</button>' if include_payroll else ''
         metrics.append(f'<div class="integrated-access"><b>{escape(p["sector"])}{(" · "+escape(p["camara"])) if p.get("camara") else ""}</b><div><span>Umbral <strong>{n(p["objetivo"])} {escape(p["unidad"])}</strong></span><span>Cobra el grupo <strong>{p["cumple"]}/{p["dias"]} días · {n(100*p["cumple"]/p["dias"],1)}%</strong></span><span>Referencia 50% <strong>{n(ref["umbral"]) if ref["umbral"] is not None else "—"} {escape(p["unidad"])}</strong></span></div><div class="integrated-actions">{payroll_button}<button class="detail-button" data-open-profile="{p["id"]}">Curva y detalle</button><button class="detail-button" data-open-profile="escala-{p["id"]}">Escala y montos</button></div></div>')
     old=sum(p['actual_centavos'] for p in profiles);new=sum(p['nuevo_centavos'] for p in profiles)
+    # Extra budget needed to prevent any individual from falling below the
+    # current method. Aggregate by legajo first in case one person appears in
+    # multiple profiles within this function/operation.
+    deltas_by_legajo=Counter()
+    for case in cases(scoped):
+        deltas_by_legajo[str(case['legajo'])]+=case['diferencia']
+    extra_to_avoid_losses=sum(-delta for delta in deltas_by_legajo.values() if delta<0)
     group=sum(r['grupal'] for p in profiles for person in p.get('piloto_legajos',[]) for r in person.get('dias',[]))
     individual=sum(r['individual'] for p in profiles for person in p.get('piloto_legajos',[]) for r in person.get('dias',[]))
     poly=sum(r['polivalencia'] for p in profiles for person in p.get('piloto_legajos',[]) for r in person.get('dias',[]))
     group_share=100*group/new if new else 0
     individual_share=100*individual/new if new else 0
     poly_share=100*poly/new if new else 0
+    extra_to_avoid_losses_pct=100*extra_to_avoid_losses/old if old else 0
     roster_button = f'<button type="button" class="poly-summary-button roster-summary-button" data-open-profile="nomina-resumen-{ident}" aria-haspopup="dialog">Ver nómina del legajero</button>' if payroll_details is not None else ''
-    totals=f'<div class="integrated-totals"><span>Actual de la operación <b>$ {n(old/100)}</b></span><span>Nuevo completo <b>$ {n(new/100)}</b></span><span>Diferencia <b>{"+" if new>=old else "−"}$ {n(abs(new-old)/100)}</b></span><span>Legajos más / menos <b>{sum(p["mas"] for p in profiles)} / {sum(p["menos"] for p in profiles)}</b>{roster_button}</span><span><span class="metric-title">Pago grupal</span><b>$ {n(group/100)}</b><small>{n(group_share,1)}% del pago nuevo total · ARS · agosto–septiembre</small></span><span><span class="metric-title">Pago individual</span><b>$ {n(individual/100)}</b><small>{n(individual_share,1)}% del pago nuevo total · ARS · agosto–septiembre</small></span><span><span class="metric-title">Polivalencia</span><b>$ {n(poly/100)}</b><small>{n(poly_share,1)}% del pago nuevo total · ARS · agosto–septiembre</small><button type="button" class="poly-summary-button" data-open-profile="poly-summary-{ident}" aria-haspopup="dialog">Ver resumen</button></span></div>'
+    totals=f'<div class="integrated-totals"><span>Actual de la operación <b>$ {n(old/100)}</b></span><span>Nuevo completo <b>$ {n(new/100)}</b></span><span>Diferencia <b>{"+" if new>=old else "−"}$ {n(abs(new-old)/100)}</b></span><span>Legajos más / menos <b>{sum(p["mas"] for p in profiles)} / {sum(p["menos"] for p in profiles)}</b>{roster_button}</span><span><span class="metric-title">Pago grupal</span><b>$ {n(group/100)}</b><small>{n(group_share,1)}% del pago nuevo total · ARS · agosto–septiembre</small></span><span><span class="metric-title">Pago individual</span><b>$ {n(individual/100)}</b><small>{n(individual_share,1)}% del pago nuevo total · ARS · agosto–septiembre</small></span><span><span class="metric-title">Polivalencia</span><b>$ {n(poly/100)}</b><small>{n(poly_share,1)}% del pago nuevo total · ARS · agosto–septiembre</small><button type="button" class="poly-summary-button" data-open-profile="poly-summary-{ident}" aria-haspopup="dialog">Ver resumen</button></span><span class="extra-protection"><span class="metric-title">Extra para que nadie cobre menos</span><b>$ {n(extra_to_avoid_losses/100)}</b><small>{n(extra_to_avoid_losses_pct,1)}% de la bolsa actual</small></span></div>'
     columns=[]
     for heading,items in zip(('Mayores aumentos','Mayores disminuciones'),selected(scoped)):
         cards=[]
@@ -119,7 +127,7 @@ def integrated(report, profiles, ident, title, n, include_payroll=False, payroll
             reason=explanation(c,n)
             cards.append(f'<button class="integrated-case" data-open-profile="caso-{c["perfil"]}-{c["legajo"]}" aria-label="Ver explicación del legajo {c["legajo"]}"><div><b>{c["legajo"]}</b><strong>{"+" if c["diferencia"]>0 else "−"}$ {n(abs(c["diferencia"])/100)}</strong></div><p>{reason}</p></button>')
         columns.append(f'<div><h3>{heading}</h3>{"".join(cards) or "<p>No hay legajos en esta condición.</p>"}</div>')
-    return f'<section class="sheet compact-sheet integrated-sheet" id="{ident}"><div class="compact-heading"><div><span class="eyebrow">Agosto–septiembre 2026 · Lunes a viernes</span><h2>{escape(title)}</h2></div></div><section class="integrated-band band-economic"><h3 class="band-title">01 <span>Impacto económico</span></h3>{totals}</section><section class="integrated-band band-access"><h3 class="band-title">02 <span>Cómo se alcanza el premio</span></h3><div class="integrated-top"><div class="integrated-group-panel"><h3>Acceso al grupal</h3>{"".join(metrics)}</div><div class="integrated-participation"><h3>Participación · jornadas por nivel</h3><div class="pilot-bars">{bars}</div><p>Polivalencia = jornadas con pago de polivalencia; puede coincidir con N1–N5. N1–N5 son acumulados: N5 también cuenta en los anteriores. “0 · Sin premio” = presentes evaluables sin pago grupal, individual ni polivalencia. Ausencias y jornadas sin base no cuentan.</p></div></div></section><section class="integrated-band band-impact"><h3 class="band-title">03 <span>Impacto en las personas</span><small>Seleccioná un legajo para ver importes y explicación completa</small></h3><div class="integrated-rankings">{"".join(columns)}</div></section><p class="pilot-note">Acceso: sector consolidado. Pagos: por turno. Actual: operaciones equivalentes; nuevo: grupal + individual + polivalencia.</p></section>'
+    return f'<section class="sheet compact-sheet integrated-sheet" id="{ident}"><div class="compact-heading"><div><span class="eyebrow">Agosto–septiembre 2026 · Lunes a viernes</span><h2>{escape(title)}</h2></div></div><section class="integrated-band band-economic"><h3 class="band-title">01 <span>Impacto económico</span></h3>{totals}</section><section class="integrated-band band-access"><h3 class="band-title">02 <span>Cómo se alcanza el premio</span></h3><div class="integrated-top"><div class="integrated-group-panel"><h3>Acceso al grupal</h3>{"".join(metrics)}</div><div class="integrated-participation"><h3>Participación · jornadas por nivel</h3><div class="pilot-bars">{bars}</div></div></div></section><section class="integrated-band band-impact"><h3 class="band-title">03 <span>Impacto en las personas</span><small>Seleccioná un legajo para ver importes y explicación completa</small></h3><div class="integrated-rankings">{"".join(columns)}</div></section><p class="pilot-note">Acceso: sector consolidado. Pagos: por turno. Actual: operaciones equivalentes; nuevo: grupal + individual + polivalencia.</p></section>'
 
 
 def slides(report,n):
@@ -188,10 +196,17 @@ def roster_summary_dialog(profiles, ident, title, payroll_details, n):
             if not legajo:
                 continue
             item = people.setdefault(legajo, {
-                'nombre': row.get('nombre') or '', 'sectores': set(), 'dias': {}, 'turnos': Counter()
+                'nombre': row.get('nombre') or '', 'sectores': set(), 'dias': {}, 'turnos': Counter(),
+                'marca_nomina': row.get('marca_nomina'),
+                'etiquetas_validas': row.get('etiquetas_validas', 0),
+                'dias_con_etiqueta': row.get('dias_con_etiqueta', 0),
             })
             if row.get('nombre'):
                 item['nombre'] = row['nombre']
+            if row.get('marca_nomina') is not None:
+                item['marca_nomina'] = row['marca_nomina']
+                item['etiquetas_validas'] = row.get('etiquetas_validas', 0)
+                item['dias_con_etiqueta'] = row.get('dias_con_etiqueta', 0)
             item['sectores'].add(profile['sector'])
             fecha = str(row.get('fecha') or '')
             if not fecha:
@@ -211,7 +226,10 @@ def roster_summary_dialog(profiles, ident, title, payroll_details, n):
         shifts = ' · '.join(f'T{escape(turno)} ({n(count)} días)' for turno, count in sorted(item['turnos'].items())) or '—'
         pay = payments.get(legajo)
         if pay is None:
-            result = '<span class="pay-result pay-unavailable"><b aria-hidden="true">·</b><span>Sin comparación</span></span>'
+            if item.get('marca_nomina') is False:
+                result = '<span class="pay-result pay-unavailable"><b aria-hidden="true">·</b><span>Fuera del escenario productivo</span></span>'
+            else:
+                result = '<span class="pay-result pay-unavailable"><b aria-hidden="true">·</b><span>Sin comparación</span></span>'
         else:
             difference = pay['nuevo'] - pay['actual']
             if difference > 0:
@@ -220,13 +238,36 @@ def roster_summary_dialog(profiles, ident, title, payroll_details, n):
                 result = f'<span class="pay-result pay-less" aria-label="Cobra menos: disminución de {n(abs(difference)/100)} pesos"><b aria-hidden="true">↓</b><span>Cobra menos</span><small>−$ {n(abs(difference)/100)}</small></span>'
             else:
                 result = '<span class="pay-result pay-same" aria-label="Sin variación de pago"><b aria-hidden="true">=</b><span>Sin variación</span><small>$ 0</small></span>'
-        body.append(f'<tr><td>{escape(legajo)}</td><td>{escape(item["nombre"] or "—")}</td><td>{shifts}</td><td>{n(active)}</td><td>{n(inactive)}</td><td>{result}</td></tr>')
+        marker = ''
+        if item.get('marca_nomina') is not None:
+            if item['marca_nomina']:
+                marker = (f'<span class="tag-payroll-mark tag-payroll-productive">Productiva · recibió etiquetas'
+                          f'<small>{n(item.get("etiquetas_validas", 0))} etiquetas · {n(item.get("dias_con_etiqueta", 0))} días</small></span>')
+            else:
+                marker = '<span class="tag-payroll-mark tag-payroll-attached">Nómina atada · sin etiquetas</span>'
+        body.append(f'<tr><td>{escape(legajo)}</td><td>{escape(item["nombre"] or "—")}</td>'
+                    f'{f"<td>{marker}</td>" if item.get("marca_nomina") is not None else ""}'
+                    f'<td>{shifts}</td><td>{n(active)}</td><td>{n(inactive)}</td><td>{result}</td></tr>')
     total = len(people)
+    marked = any(item.get('marca_nomina') is not None for item in people.values())
+    table_head = ('<th>Legajo</th><th>Nombre</th><th>Clasificación por etiquetas</th><th>Turno(s) observados</th>'
+                  '<th>Días con actividad</th><th>Días sin actividad</th><th>Resultado · nuevo método</th>' if marked else
+                  '<th>Legajo</th><th>Nombre</th><th>Turno(s) observados</th><th>Días con actividad</th>'
+                  '<th>Días sin actividad</th><th>Resultado · nuevo método</th>')
+    colspan = 7 if marked else 6
+    if marked:
+        productive = sum(bool(item.get('marca_nomina')) for item in people.values())
+        attached = total - productive
+        mark_note = (f' Para Recepción Secos, “productiva” significa que el legajo tiene al menos una etiqueta física válida en días hábiles del período: '
+                     f'{n(productive)} productivos y {n(attached)} de nómina atada. La comparación de pago y la distribución incluyen solo a los productivos; '
+                     'la clasificación es una marca de este escenario y no modifica el legajero maestro.')
+    else:
+        mark_note = ''
     return f'''<dialog class="profile-dialog roster-summary-dialog" id="detalle-nomina-resumen-{ident}" aria-labelledby="titulo-nomina-resumen-{ident}">
       <div class="dialog-heading"><div><span>Nómina vigente del legajero · Agosto–septiembre 2026</span><h2 id="titulo-nomina-resumen-{ident}">{escape(title)} · Nómina y actividad</h2></div><button type="button" class="control-button" data-close-profile aria-label="Cerrar nómina">Cerrar ×</button></div>
       <div class="dialog-body"><div class="roster-summary-kpis"><span>Legajos del alcance <b>{n(total)}</b></span><span>Días del período <b>{n(len(next(iter(people.values()))['dias']) if people else 0)}</b></span></div>
-        <p class="roster-summary-note">La nómina corresponde al legajero vigente. “Con actividad” y “sin actividad” cuentan jornadas del período. El resultado compara el pago nuevo completo con el actual; flecha verde: cobra más, flecha roja: cobra menos, gris: sin variación.</p>
-        <div class="table-wrap roster-summary-table-wrap"><table><thead><tr><th>Legajo</th><th>Nombre</th><th>Turno(s) observados</th><th>Días con actividad</th><th>Días sin actividad</th><th>Resultado · nuevo método</th></tr></thead><tbody>{''.join(body) or '<tr><td colspan="6">Sin filas de nómina disponibles para este alcance.</td></tr>'}</tbody></table></div>
+        <p class="roster-summary-note">La nómina corresponde al legajero vigente. “Con actividad” y “sin actividad” cuentan jornadas del período. El resultado compara el pago nuevo completo con el actual; flecha verde: cobra más, flecha roja: cobra menos, gris: sin variación.{mark_note}</p>
+        <div class="table-wrap roster-summary-table-wrap"><table><thead><tr>{table_head}</tr></thead><tbody>{''.join(body) or f'<tr><td colspan="{colspan}">Sin filas de nómina disponibles para este alcance.</td></tr>'}</tbody></table></div>
       </div></dialog>'''
 
 

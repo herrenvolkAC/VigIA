@@ -32,6 +32,7 @@ JSON_OUT = HTML_OUT.with_suffix(".json")
 PAYROLL_SOURCE = OUT / "presentacion_productividad_y_premio_por_funcion_agosto_septiembre_2026.html"
 BASELINE_SOURCE = OUT / "presentacion_base_productividad_armado_secos_agosto_septiembre_2026.json"
 GROUP_TARGET = 0.60  # incluye polivalencia
+PAYROLL_EXCLUDE_PROFILES: set[str] = set()
 
 
 def allocate_proportionally(entries: list[tuple[dict, str, int]], target: int) -> list[int]:
@@ -215,10 +216,18 @@ def operational_fte_by_profile(report: dict, payroll: dict | None) -> dict[str, 
     if not payroll or not DB.exists():
         return {}
     profiles = {profile["id"]: profile for profile in report["perfiles"]}
-    profile_people = {
-        ident: {str(row.get("legajo", "")).strip() for row in rows if str(row.get("legajo", "")).strip()}
-        for ident, rows in payroll.items()
-    }
+    # The report roster is authoritative for the modeled function. Payroll
+    # detail can intentionally retain additional attached employees for an
+    # auditable inclusion/exclusion marker, so it must not expand the FTE base.
+    profile_people = {}
+    for ident, profile in profiles.items():
+        selected = {str(row.get("legajo", "")).strip()
+                    for row in profile.get("piloto_legajos", [])
+                    if str(row.get("legajo", "")).strip()}
+        detail_ids = {str(row.get("legajo", "")).strip()
+                      for row in payroll.get(ident, [])
+                      if str(row.get("legajo", "")).strip()}
+        profile_people[ident] = selected & detail_ids if detail_ids else selected
     all_people = sorted(set().union(*profile_people.values())) if profile_people else []
     if not all_people:
         return {}
@@ -392,6 +401,15 @@ def base_sheet(report: dict, ident: str, title: str, subtitle: str,
     gap_note = (" No hay filas de nómina/producción en cache para: " + ", ".join(escape(p["sector"]) for p in missing_base) + ".") if missing_base else ""
     out_of_presence_note = (f'<p class="gross-reconcile">Hay {fmt(data["jornadas_no_presente_con_unidad"])} jornadas con unidades registradas y situación distinta de Presente; '
                             f'suman {fmt(data["unidades_no_presente"],0)} {escape(unit)}. Se muestran en Bruta y no entran en Neta · Presencia.</p>') if data["jornadas_no_presente_con_unidad"] else ""
+    roster_mark = next((p.get("nomina_productiva") for p in profiles
+                        if p.get("nomina_productiva")), None)
+    roster_mark_note = ""
+    if ident == "secos-recepcion" and roster_mark:
+        roster_mark_note = (f'<aside class="gross-reconcile reception-roster-mark"><b>Alcance de nómina del escenario</b> '
+                            f'{fmt(roster_mark["productivos"])} legajos con más de 10 etiquetas físicas válidas '
+                            f'({fmt(roster_mark["etiquetas_productivas"])} etiquetas en {fmt(roster_mark["dias_con_etiqueta"])} legajo-días) '
+                            f'y {fmt(roster_mark["atados"])} legajos sin etiquetas, identificados como nómina atada y excluidos del cálculo de productividad y premios. '
+                            f'La cohorte considerada incluye solo legajos con más de 10 etiquetas físicas válidas en el período.</aside>')
     if fte:
         hours_label = "Horas de armado" if ident == "secos-armado" else "Horas operativas"
         kpis = f'''<article class="gross-kpi"><span>Días hábiles</span><strong>{fmt(report["dias"])}</strong><small>Agosto–septiembre · lunes a viernes</small></article>
@@ -424,6 +442,7 @@ def base_sheet(report: dict, ident: str, title: str, subtitle: str,
       <div class="compact-heading"><div><span class="eyebrow">Productividad bruta · {escape(subtitle)}</span><h2>{escape(title)}</h2></div><span class="compact-period">Agosto–septiembre 2026 · {report["dias"]} días hábiles</span></div>
       <div class="gross-kpis gross-kpis-six">{kpis}</div>
       {rates}
+      {roster_mark_note}
       {out_of_presence_note}
       <section class="gross-chart"><header><div><span>Producción por día</span><small>Unidades brutas atribuidas a la función en el cache PV</small></div><b>{data["dates"][0][6:8]+"/"+data["dates"][0][4:6] if data["dates"] else "—"} — {data["dates"][-1][6:8]+"/"+data["dates"][-1][4:6] if data["dates"] else "—"}</b></header><div class="gross-bars">{bars or '<p>Sin registros de nómina para este alcance.</p>'}</div></section>
       {slices}
@@ -447,7 +466,25 @@ def custom_slides(report: dict, payroll_details: dict | None = None) -> str:
                                            include_payroll=payroll_details is not None,
                                            payroll_details=payroll_details)
         summary = next(item for item in report["escenarios_bolsa"] if item["id"] == ident)
-        if summary["excepcion"]:
+        roster_mark = next((p.get("nomina_productiva") for p in profiles
+                            if p.get("nomina_productiva")), None)
+        if ident == "secos-recepcion" and roster_mark:
+            note = (f'<aside class="scenario-note"><b>Alcance ajustado por etiquetas</b><span>La bolsa actual comparable ($ {fmt(summary["actual_centavos"]/100)}) se redistribuye entre {fmt(roster_mark["productivos"])} legajos con etiquetas físicas válidas, manteniendo los umbrales y el reparto objetivo 60% grupal + polivalencia / 40% individual. Se incluyen solo legajos con más de 10 etiquetas físicas válidas; {fmt(roster_mark["atados"])} legajos sin etiquetas quedan identificados como nómina atada y fuera de esta comparación. El adicional para evitar pagos menores se calcula sobre los legajos productivos incluidos. Escenario de análisis; no aplicado.</span></aside>')
+        elif ident == "noa-armado" and len(profiles) == 1 and abs(float(profiles[0].get("objetivo") or 0) - 850) < 1e-6:
+            group_share = float(summary.get("grupal_mas_polivalencia_pct") or 0)
+            individual_share = float(summary.get("individual_pct") or 0)
+            note = ('<aside class="scenario-note"><b>NOA · Armado · presupuesto neutro</b>'
+                    '<span>Umbral grupal: 850 bultos. Niveles individuales: 935, 982, 1.080, 1.242 y 1.491 bultos. '
+                    f'La bolsa actual se redistribuye: {fmt(group_share, 1)}% grupal + polivalencia y {fmt(individual_share, 1)}% individual. '
+                    'Escenario único; los importes se muestran como propuesta y no modifican la liquidación vigente.</span></aside>')
+        elif ident == "noa-armado" and len(profiles) == 1 and abs(float(profiles[0].get("objetivo") or 0) - 800) < 1e-6:
+            group_share = float(summary.get("grupal_mas_polivalencia_pct") or 0)
+            individual_share = float(summary.get("individual_pct") or 0)
+            note = ('<aside class="scenario-note"><b>NOA · Armado · presupuesto neutro</b>'
+                    '<span>Umbral grupal: 800 bultos. Niveles individuales: 880, 924, 1.017, 1.170 y 1.404 bultos. '
+                    f'La bolsa actual se redistribuye para reducir las bajas: {fmt(group_share, 1)}% grupal + polivalencia y {fmt(individual_share, 1)}% individual. '
+                    'Parámetros y cachés del escenario analítico recalculados; no cambia la liquidación vigente.</span></aside>')
+        elif summary["excepcion"]:
             note = f'<aside class="scenario-note scenario-exception"><b>Distribución condicionada</b><span>{escape(summary["excepcion"])}</span></aside>'
         else:
             note = '<aside class="scenario-note"><b>Escenario presupuestariamente neutro</b><span>Conserva la bolsa histórica de esta función, mantiene los umbrales vigentes y reparte 60% entre grupal + polivalencia y 40% individual. Importes diarios redistribuidos proporcionalmente; simulación, no aplicada.</span></aside>'
@@ -460,12 +497,15 @@ def cached_payroll_payload() -> dict | None:
     """Reuse the compressed detail from a prior output when only layout changes."""
     if not PAYROLL_SOURCE.exists():
         return None
-    match = re.search(
+    matches = list(re.finditer(
         r'<script id="payroll-report-data" type="application/x-gzip-base64">\s*(.*?)\s*</script>',
-        PAYROLL_SOURCE.read_text(encoding="utf-8"), flags=re.S)
-    if not match:
+        PAYROLL_SOURCE.read_text(encoding="utf-8"), flags=re.S))
+    if not matches:
         return None
-    return json.loads(gzip.decompress(base64.b64decode(match.group(1))).decode("utf-8"))
+    payloads = [json.loads(gzip.decompress(base64.b64decode(match.group(1))).decode("utf-8"))
+                for match in matches]
+    payload = max(payloads, key=len)
+    return {key: value for key, value in payload.items() if key not in PAYROLL_EXCLUDE_PROFILES}
 
 
 def main() -> None:
@@ -505,6 +545,7 @@ def main() -> None:
     )
 
     css = r'''
+.scale-dialog{width:min(1440px,96vw)}.scale-dialog .dialog-body{padding:20px 24px}.scale-comparison{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;align-items:start}.scale-comparison-panel{min-width:0;padding:16px;border:1px solid #d8e4ea;border-radius:9px;background:#f8fbfc}.scale-comparison-panel.current{border-top:3px solid #879ba8}.scale-comparison-panel.proposed{border-top:3px solid #168b83}.scale-comparison-panel h3{margin:0 0 12px;font-size:17px;color:#21465d}.current-scale-source{margin:0 0 16px}.current-scale-source:last-child{margin-bottom:0}.current-scale-source h4{font-size:12px;margin:0 0 6px;color:#526f7f}.scale-comparison table{width:100%;max-width:none;margin:0 0 12px;font-size:12px}.scale-comparison td,.scale-comparison th{padding:7px 8px;text-align:right}.scale-comparison td:first-child,.scale-comparison th:first-child{text-align:left}.scale-comparison .current-scale-table td:last-child,.scale-comparison .current-scale-table th:last-child{white-space:nowrap}.scale-dialog .dialog-criteria{margin-top:16px}@media(max-width:760px){.scale-comparison{grid-template-columns:1fr}.scale-dialog{width:min(96vw,620px)}}
 .gross-sheet{display:flex;flex-direction:column;gap:16px;min-height:calc(100dvh - 120px);border-top:6px solid #168b83}
 main{width:calc(100% - 40px);max-width:1800px;margin-left:auto;margin-right:auto}
 /* Keep each impact slide within its fitted canvas, including Presentation mode. */
@@ -551,7 +592,9 @@ body.presentation .integrated-sheet{width:100%!important;height:100%!important;m
 .integrated-sheet .scenario-note b{font-size:12px!important}
 .integrated-sheet .band-title{font-size:12px!important}
 .integrated-sheet .band-title>span{font-size:16px!important}
-.integrated-sheet .integrated-totals{grid-template-columns:repeat(7,minmax(0,1fr));gap:10px}
+.integrated-sheet .integrated-totals{grid-template-columns:repeat(8,minmax(0,1fr));gap:10px}
+.integrated-sheet .integrated-totals .extra-protection{border-top:3px solid #d3a13c!important;background:#fbf7ec!important}
+.integrated-sheet .integrated-totals .extra-protection b{color:#8b6216}
 .integrated-sheet .integrated-totals>span{font-size:12px!important;padding:10px 14px;min-height:80px}
 .integrated-sheet .integrated-totals b{font-size:21px!important;line-height:1.2}
 .integrated-sheet .integrated-totals .metric-title{font-size:12px!important;line-height:1.3}
@@ -562,7 +605,7 @@ body.presentation .integrated-sheet{width:100%!important;height:100%!important;m
 .integrated-sheet .integrated-access span{font-size:11px!important}
 .integrated-sheet .integrated-access strong{font-size:17px!important;line-height:1.2}
 .integrated-sheet .integrated-access button{font-size:10px!important;padding:4px 7px}
-.integrated-sheet .integrated-participation .pilot-bars{height:155px}
+.integrated-sheet .integrated-participation .pilot-bars{height:155px;margin-top:18px}
 .integrated-sheet .integrated-participation .pilot-bar b{font-size:11px!important}
 .integrated-sheet .integrated-participation .pilot-bar span{font-size:10px!important;min-height:24px}
 .integrated-sheet .integrated-participation p{font-size:11px!important;line-height:1.35}
@@ -572,6 +615,12 @@ body.presentation .integrated-sheet{width:100%!important;height:100%!important;m
 .integrated-sheet .integrated-case b,.integrated-sheet .integrated-case strong{font-size:13px!important}
 .integrated-sheet .integrated-case p{font-size:12px!important;line-height:1.25}
 .integrated-sheet .pilot-note{font-size:10px}
+.tag-payroll-mark{display:inline-flex;flex-direction:column;gap:2px;padding:5px 8px;border-radius:6px;font-size:11px;font-weight:700;line-height:1.25;white-space:normal}
+.tag-payroll-mark small{font-size:10px;font-weight:500}
+.tag-payroll-productive{color:#176b60;background:#e6f4ef;border:1px solid #a6d5c4}
+.tag-payroll-attached{color:#725a28;background:#fbf3df;border:1px solid #e4d19b}
+.reception-roster-mark{padding:10px 13px;font-size:12px;line-height:1.4}
+.reception-roster-mark b{margin-right:5px}
 @media(max-width:1100px){.gross-kpis-seven{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:900px){.gross-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.gross-bars{gap:1px}.gross-kpi{min-height:90px}}
 @media(max-width:600px){.gross-rates{grid-template-columns:1fr}.gross-kpi strong{font-size:24px}.gross-sheet{min-height:0}.gross-chart{padding:8px}.gross-day>b{display:none}}
@@ -592,7 +641,7 @@ body.presentation .integrated-sheet{width:100%!important;height:100%!important;m
 
     # The generic cover's exploratory note is replaced with precise scenario limits.
     html = re.sub(r'<details class="visual-details">.*?</details>',
-                  '<details class="visual-details"><summary>Supuestos del escenario</summary><p>Período agosto–septiembre 2026, de lunes a viernes. Se conservan los umbrales vigentes por función y se redistribuye, sin modificar la base de datos, la bolsa histórica comparable de cada función: objetivo 60% grupal más polivalencia y 40% individual. Si no hay eventos de pago de un componente con los umbrales actuales, la mezcla se declara no alcanzable y no se fabrican jornadas elegibles. Los importes simulados no se aplicaron a parámetros ni caches.</p></details>',
+                  '<details class="visual-details"><summary>Supuestos del escenario</summary><p>Período agosto–septiembre 2026, de lunes a viernes. NOA Armado usa un único umbral grupal de 850 bultos y niveles individuales derivados. La propuesta conserva la bolsa actual por función y presenta el reparto simulado; no modifica la liquidación vigente.</p></details>',
                   html, count=1, flags=re.S)
 
     HTML_OUT.write_text(html, encoding="utf-8")

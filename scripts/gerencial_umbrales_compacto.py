@@ -106,9 +106,46 @@ def economic_summary(report, number):
 
 
 def scale_dialog(p, number):
-    rows = [f'<tr><td>Grupal</td><td>{number(p["objetivo"])} {escape(p["unidad"])}</td><td>$ {number(p["premio_grupal"])}</td></tr>']
-    rows += [f'<tr><td>N{s["nivel"]}</td><td>{number(s["desde_uc"])} {escape(p["unidad"])}</td><td>$ {number(s["premio"])}</td></tr>' for s in p['escala_individual']]
-    return f'''<dialog class="profile-dialog scale-dialog" id="detalle-escala-{p['id']}"><div class="dialog-heading"><div><span>{escape(p['sector'])} · {escape(p['funcion'])}</span><h2>{escape(operation_title(p))} · Escala vigente</h2></div><button type="button" class="control-button" data-close-profile>Cerrar ×</button></div><div class="dialog-body"><table><thead><tr><th>Nivel</th><th>Desde</th><th>Premio diario</th></tr></thead><tbody>{''.join(rows)}</tbody></table><p class="dialog-criteria">Los cinco niveles individuales fueron recalculados desde el umbral grupal: +10%, luego +5%, +10%, +15% y +20% respecto del nivel anterior. Los importes son los vigentes en la aplicación.</p></div></dialog>'''
+    # Reference rows transcribed from TablaActual.xlsx. Keep the workbook's
+    # level numbers and ranges intact; some current tables use nonsequential
+    # level codes or a single fixed payment.
+    picking_secos = [(1,0,999,0),(2,1000,1119,4811.52),(3,1120,1269,6609.13),(4,1270,1419,12938.42),(5,1420,1569,18088.30),(6,1570,1819,25362.88),(7,1820,2249,35898.34),(8,2250,1000000,52085.12)]
+    clark_secos = [(0,0,95,0),(1,96,124,5287.31),(2,125,154,8058.90),(3,155,184,15658.00),(4,185,215,24535.26),(5,216,1000000,38763.87)]
+    carga_secos = [(1,0,246,0),(2,247,284,9184.72),(3,285,327,13991.31),(4,328,360,21309.58),(5,361,457,28757.77),(6,458,600,45559.33),(7,601,1000000,71942.82)]
+    recepcion_secos = [(1,0,57,0),(2,58,77,4037.79),(3,78,87,5102.62),(4,88,180,5102.62),(5,181,99999,18076.12)]
+    recepcion_noa = [(1,0,42,0),(2,43,62,4037.79),(3,63,72,5102.62),(4,73,152,5102.62),(5,153,99999,16223.34)]
+    picking_other = [(0,0,769,0),(1,770,829,4811.52),(2,830,999,6608.03),(3,1000,1099,9515.58),(4,1100,1500,10600.58),(5,1501,10000,25600.58)]
+    picking_frozen = [(0,0,439,0),(1,440,479,4811.52),(2,480,599,6608.03),(3,600,649,9515.58),(4,650,1050,10600.58),(5,1051,99999,25600.58)]
+    clark_other = [(1,0,119,0),(2,120,139,6854.45),(3,140,149,8268.84),(301,150,170,9193.67),(302,171,190,10934.49),(303,191,299,13545.71),(4,300,999999,30942.82)]
+    clark_frozen = [(1,0,89,0),(2,90,104,6854.45),(3,105,112,8268.84),(301,113,127,9193.67),(302,128,142,10934.49),(303,143,240,13545.71),(4,241,1000000,30942.82)]
+    tables = {
+        "perfil-1": [("PICKING · SECOS + NOA", picking_secos)],
+        "perfil-5": [("PICKING · SECOS + NOA", picking_secos)],
+        "perfil-8": [("PICKING · SECOS + NOA", picking_secos)],
+        "perfil-2": [("CLARK · SECOS + NOA", clark_secos)],
+        "perfil-6": [("CLARK · SECOS + NOA", clark_secos)],
+        "perfil-9": [("CLARK · SECOS + NOA", clark_secos)],
+        "perfil-3": [("CARGA · ÁREA SECOS Y NO ALIMENTOS", carga_secos), ("CARRETEO", carga_secos)],
+        "perfil-4": [("RECEPCIÓN SECOS · TABLA SUBMÓDULO", recepcion_secos)],
+        "perfil-7": [("RECEPCIÓN SECOS · TABLA SUBMÓDULO", recepcion_secos)],
+        "perfil-10": [("RECEPCIÓN NOA · TABLA SUBMÓDULO", recepcion_noa)],
+        "perfil-11": [("PICKING · OTRAS CÁMARAS", picking_other)],
+        "perfil-12": [("PICKING · CÁMARA 06", picking_frozen)],
+        "perfil-13": [("CLARK · OTRAS CÁMARAS", clark_other)],
+        "perfil-14": [("CLARK · CÁMARA 06", clark_frozen)],
+        "perfil-15": [("CARGA · ÁREA REFRIGERADOS", [(0,0,1000000,2946.43)]), ("REFRIGERADOS · CARGA", [(0,0,999999999,7071.44)])],
+        "perfil-16": [("REFRIGERADOS · RECEPCIÓN", [(0,0,100000,6010.72)])],
+        "perfil-17": [("CONTROL DE PROCESOS CHP + CBF · SECOS + NOA", [(0,0,999,0),(1,1000,1149,4037.79),(2,1150,1377,5102.62),(3,1378,1654,7351.35),(4,1655,1859,11069.98),(5,1860,3200,17553.71),(6,3201,999999,41058.55)])],
+    }
+    current_rows = []
+    for label, levels in tables.get(p["id"], []):
+        rows = ''.join(f'<tr><td>{level}</td><td>{number(low)} {escape(p["unidad"])}</td><td>{number(high)} {escape(p["unidad"])}</td><td>$ {number(award,2)}</td></tr>' for level,low,high,award in levels)
+        current_rows.append(f'<section class="current-scale-source"><h4>{escape(label)}</h4><table class="current-scale-table"><thead><tr><th>Nivel</th><th>Desde</th><th>Hasta</th><th>Premio diario</th></tr></thead><tbody>{rows}</tbody></table></section>')
+    proposed_rows = [f'<tr><td>Grupal</td><td>{number(p["objetivo"])} {escape(p["unidad"])}</td><td>—</td><td>$ {number(p["premio_grupal"],2)}</td></tr>']
+    proposed_rows += [f'<tr><td>N{s["nivel"]}</td><td>{number(s["desde_uc"])} {escape(p["unidad"])}</td><td>{number(s["hasta_uc"])} {escape(p["unidad"]) if s["hasta_uc"] else "—"}</td><td>$ {number(s["premio"],2)}</td></tr>' for s in p['escala_individual']]
+    current_panel = f'<section class="scale-comparison-panel current"><h3>Escala actual</h3>{"".join(current_rows)}</section>'
+    proposed_panel = f'<section class="scale-comparison-panel proposed"><h3>Escala del escenario</h3><table><thead><tr><th>Nivel</th><th>Desde</th><th>Hasta</th><th>Premio diario</th></tr></thead><tbody>{"".join(proposed_rows)}</tbody></table></section>'
+    return f'''<dialog class="profile-dialog scale-dialog" id="detalle-escala-{p['id']}"><div class="dialog-heading"><div><span>{escape(p['sector'])} · {escape(p['funcion'])}</span><h2>{escape(operation_title(p))} · Escala actual y escenario</h2></div><button type="button" class="control-button" data-close-profile>Cerrar ×</button></div><div class="dialog-body"><div class="scale-comparison">{current_panel}{proposed_panel}</div><p class="dialog-criteria">La izquierda resume los rangos y premios del esquema actual para este concepto. La derecha muestra los umbrales grupal e individuales y los premios del escenario redistribuido. Los esquemas pueden usar niveles distintos.</p></div></dialog>'''
 
 
 def profiles_dialog(report):

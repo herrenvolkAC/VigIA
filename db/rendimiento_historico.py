@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -243,6 +243,40 @@ def _calc_state(actual: float, expected: float) -> tuple[str, float | None]:
     if pct >= 85:
         return "warn", pct
     return "bad", pct
+
+
+async def get_production(*, fecha_desde: str, fecha_hasta: str) -> dict[str, Any]:
+    """Produccion Picking de cargas completas, sin depender del legajero RRHH."""
+    await init_rendimiento_historico_db()
+    async with aiosqlite.connect(REND_HIST_DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            """SELECT h.dia_logistico AS fecha, h.division, h.sector,
+                      SUM(h.bultos) AS bultos
+               FROM rend_hist_legajo_sector h
+               JOIN rend_hist_runs r ON r.id = h.run_id
+               WHERE h.operacion = 'PICKING' AND r.status = 'success'
+                 AND h.dia_logistico BETWEEN ? AND ?
+               GROUP BY h.dia_logistico, h.division, h.sector
+               ORDER BY h.dia_logistico, h.division, h.sector""",
+            (fecha_desde, fecha_hasta),
+        ) as cur:
+            detalle = [dict(row) for row in await cur.fetchall()]
+        async with db.execute(
+            """SELECT dia_logistico FROM rend_hist_runs
+               WHERE operacion = 'PICKING' AND status = 'success'
+                 AND dia_logistico BETWEEN ? AND ?""",
+            (fecha_desde, fecha_hasta),
+        ) as cur:
+            loaded = {row[0] for row in await cur.fetchall()}
+    start = datetime.strptime(fecha_desde, '%Y-%m-%d').date()
+    end = datetime.strptime(fecha_hasta, '%Y-%m-%d').date()
+    days = [(start + timedelta(days=i)).isoformat() for i in range((end - start).days + 1)]
+    return {
+        'operacion': 'PICKING', 'fecha_desde': fecha_desde, 'fecha_hasta': fecha_hasta,
+        'detalle': detalle, 'dias_cargados': sorted(loaded),
+        'dias_faltantes': [day for day in days if day not in loaded],
+    }
 
 
 async def get_analysis(

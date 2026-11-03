@@ -179,6 +179,7 @@ APP_MODULES = [
     {"id": "historia_legajo", "label": "Historia del Operario", "path": "/historia-legajo.html"},
     {"id": "productividad", "label": "Productividad", "path": "/productividad.html"},
     {"id": "novedades_cd", "label": "Tablero RRHH", "path": "/novedades-cd"},
+    {"id": "proyectos", "label": "Proyectos", "path": "/proyectos"},
     {"id": "horas_extras", "label": "Aprobacion Horas Extras", "path": "/horas-extras"},
     {"id": "gestion_operativa", "label": "Gestion Operativa", "path": "/gestion-operativa.html"},
     {"id": "casos", "label": "Gestion de Casos", "path": "/casos.html"},
