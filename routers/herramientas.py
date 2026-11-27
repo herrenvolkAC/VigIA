@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import math
 import base64
 import csv
@@ -33,6 +34,7 @@ logger = logging.getLogger("vigia.herramientas")
 ROOT_DIR = Path(__file__).resolve().parent.parent
 JAVA_HELPER_SRC = ROOT_DIR / "scripts" / "OracleProductividadQuery.java"
 JAVA_BUILD_DIR = ROOT_DIR / ".codex_tmp" / "java_build"
+HHEE_DB_PATH = DB_PATH.with_name("hhee_reportes.db")
 
 
 DESTINOS_KM = [
@@ -117,7 +119,28 @@ class FeriadoRequest(BaseModel):
 
 class HojasRutaCalcularRequest(BaseModel):
     rows: list[HojaRutaEditable] = Field(default_factory=list)
+
+
+class InformeHheeFile(BaseModel):
+    filename: str
+    content_b64: str
+
+
+class InformeHheeRequest(BaseModel):
+    files: list[InformeHheeFile] = Field(default_factory=list)
     feriados_extra: list[date] = Field(default_factory=list)
+    year: int | None = None
+    month: int | None = None
+    dias_habiles: int = Field(default=22, ge=1, le=31)
+
+
+class InformeHheeExportRequest(BaseModel):
+    filename: str = "Informe_Horas_Extras.xlsx"
+    rows: list[dict[str, Any]] = Field(default_factory=list)
+    totals: dict[str, Any] = Field(default_factory=dict)
+    sources: list[dict[str, Any]] = Field(default_factory=list)
+    issues: list[str] = Field(default_factory=list)
+    resumen: dict[str, Any] = Field(default_factory=dict)
 
 
 class ExcelConsultaRequest(BaseModel):
@@ -1057,6 +1080,100 @@ def _read_excel_rows(content: bytes) -> tuple[list[str], list[dict[str, Any]]]:
     return headers, rows
 
 
+def _hhee_header_key(value: Any) -> str:
+    text = unicodedata.normalize('NFKD', str(value or '')).encode('ascii', 'ignore').decode().lower()
+    return re.sub(r'[^a-z0-9]+', '', text)
+
+
+def _hhee_concept(filename: str) -> str:
+    text = _hhee_header_key(filename)
+    if 'complement' in text:
+        return 'complementarias'
+    if '100' in text:
+        return 'hs_100'
+    if 'domingo' in text:
+        return 'domingos'
+    if 'feriado' in text:
+        return 'feriados'
+    if 'sueldo' in text:
+        return 'sueldos'
+    if 'viaje' in text:
+        return 'viajes'
+    if '50' in text:
+        return 'hs_50'
+    return 'desconocido'
+
+
+def _process_hhee_files(files: list[InformeHheeFile], dias_habiles: int = 22) -> dict[str, Any]:
+    people: dict[str, dict[str, Any]] = {}
+    sources = []
+    issues = []
+    for item in files:
+        concept = _hhee_concept(item.filename)
+        try:
+            workbook = load_workbook(io.BytesIO(base64.b64decode(item.content_b64)), data_only=True, read_only=True)
+            sheet = workbook.worksheets[0]
+            headers = [_hhee_header_key(cell.value) for cell in sheet[1]]
+            legajo_index = next((i for i, key in enumerate(headers) if key in {'numerodepersonal','legajo','nropersonal'}), None)
+            name_index = next((i for i, key in enumerate(headers) if key in {'apellidonombre','nombre','empleado'}), None)
+            sector_index = next((i for i, key in enumerate(headers) if key in {'areadepersonal','sector','area'}), None)
+            function_index = next((i for i, key in enumerate(headers) if key in {'subdivisionpersonal','funcion','funcionempleado'}), None)
+            qty_index = next((i for i, key in enumerate(headers) if key in {'ctd','cantidad','hsextras','horas'}), None)
+            premio_index = next((i for i, key in enumerate(headers) if 'premio' in key), None)
+            if legajo_index is None:
+                issues.append(f'{item.filename}: no se encontró la columna de legajo.')
+                continue
+            count = 0
+            for values in sheet.iter_rows(min_row=2, values_only=True):
+                raw_legajo = values[legajo_index] if legajo_index < len(values) else ''
+                legajo = str(raw_legajo or '').strip().split('.')[0]
+                if not legajo:
+                    continue
+                person = people.setdefault(legajo, {'legajo': legajo, 'nombre': '', 'sector': '', 'funcion': '', 'hs_50': 0.0, 'complementarias': 0.0, 'hs_100': 0.0, 'domingos': 0.0, 'feriados': 0.0, 'viajes': 0})
+                if name_index is not None and name_index < len(values) and values[name_index]:
+                    person['nombre'] = str(values[name_index]).strip()
+                if sector_index is not None and sector_index < len(values) and values[sector_index]:
+                    person['sector'] = str(values[sector_index]).strip()
+                if function_index is not None and function_index < len(values) and values[function_index]:
+                    person['funcion'] = str(values[function_index]).strip()
+                if 'LARGADISTANCIA' in _hhee_header_key(person.get('funcion', '')):
+                    people.pop(legajo, None)
+                    continue
+                if concept == 'viajes':
+                    premio = values[premio_index] if premio_index is not None and premio_index < len(values) else 0
+                    try:
+                        if float(premio or 0) > 0:
+                            person['viajes'] += 1
+                    except (TypeError, ValueError):
+                        pass
+                elif concept in {'hs_50', 'complementarias', 'hs_100', 'domingos', 'feriados'} and qty_index is not None and qty_index < len(values):
+                    try:
+                        person[concept] += float(values[qty_index] or 0)
+                    except (TypeError, ValueError):
+                        issues.append(f'{item.filename}: cantidad inválida para legajo {legajo}.')
+                count += 1
+            sources.append({'archivo': item.filename, 'concepto': concept, 'registros': count})
+        except Exception as exc:
+            issues.append(f'{item.filename}: {exc}')
+    rows = []
+    for person in sorted(people.values(), key=lambda value: (value['nombre'], value['legajo'])):
+        total = sum(float(person[key] or 0) for key in ('hs_50', 'complementarias', 'hs_100', 'domingos', 'feriados'))
+        rows.append({**person, 'total_horas': round(total, 2), 'promedio_horas': round(total / dias_habiles, 2), 'promedio_viajes': round(float(person.get('viajes', 0) or 0) / dias_habiles, 2)})
+    totals = {key: round(sum(float(row[key] or 0) for row in rows), 2) for key in ('hs_50', 'complementarias', 'hs_100', 'domingos', 'feriados', 'total_horas')}
+    sectors = sorted({str(row.get('sector') or '').strip() for row in rows if str(row.get('sector') or '').strip()})
+    exceeded = [row for row in rows if float(row.get('total_horas') or 0) > 76]
+    exceeded_by_sector = {sector: sum(1 for row in exceeded if row.get('sector') == sector) for sector in sectors}
+    function_groups = {}
+    for row in rows:
+        function = str(row.get('funcion') or '').strip() or 'Sin función'
+        group = 'CHOFERES TORITAJE' if 'TORITAJE' in function.upper() else ('COMISIÓN INTERNA' if 'INTERNA' in function.upper() else ('CHOFERES CORTA DISTANCIA' if 'CORTA' in function.upper() else function))
+        item = function_groups.setdefault(group, {'funcion': group, 'sectores': {}, 'total': 0})
+        item['sectores'][row.get('sector') or 'Sin sector'] = item['sectores'].get(row.get('sector') or 'Sin sector', 0) + 1
+        item['total'] += 1
+    resumen = {'tope_horas': dias_habiles * 4, 'dias_habiles': dias_habiles, 'excedidos_total': len(exceeded), 'excedidos_por_sector': exceeded_by_sector, 'sectores': sectors, 'cantidad_por_funcion': list(function_groups.values())}
+    return {'rows': rows, 'totals': totals, 'sources': sources, 'issues': issues, 'total_legajos': len(rows), 'resumen': resumen}
+
+
 def _oracle_duration_minutes(start: Any, end: Any, reference: datetime | None = None) -> float:
     parsed_start = _parse_oracle_datetime(start)
     parsed_end = _parse_oracle_datetime(end)
@@ -1309,6 +1426,45 @@ async def _consolidate_excel_rows(excel_rows: list[dict[str, Any]], oracle_rows:
     return result
 
 
+async def _enrich_viajes_with_presencias(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Add the same Oracle presence data used by the Presencias screen."""
+    try:
+        from routers.rrhh_novedades import _query_rrhh_presencias_jdbc
+    except ImportError:
+        return rows
+    requests: dict[str, set[str]] = {}
+    for row in rows:
+        legajo = str(row.get('legajo') or '').strip()
+        fecha = str(row.get('fecha_viaje') or '').strip()[:10]
+        if legajo and re.fullmatch(r'\d{4}-\d{2}-\d{2}', fecha):
+            requests.setdefault(fecha, set()).add(legajo.lstrip('0') or '0')
+    if not requests:
+        return rows
+    presence: dict[tuple[str, str], dict[str, Any]] = {}
+    for fecha, legajos in requests.items():
+        try:
+            records = await asyncio.to_thread(_query_rrhh_presencias_jdbc, fecha, sorted(legajos))
+        except Exception as exc:
+            logger.warning('No se pudo obtener presencia para viajes del %s: %s', fecha, exc)
+            records = []
+        for record in records:
+            if isinstance(record, dict):
+                key = str(record.get('LEGAJO_NORM') or record.get('LEGAJO_ORACLE') or '').strip().lstrip('0') or '0'
+                presence[(fecha, key)] = record
+    enriched = []
+    for row in rows:
+        item = dict(row)
+        legajo = str(item.get('legajo') or '').strip().lstrip('0') or '0'
+        key = (str(item.get('fecha_viaje') or '')[:10], legajo)
+        record = presence.get(key, {})
+        item['plan_horario'] = record.get('PLAN_HORARIO') or ''
+        item['ingreso_real'] = record.get('ENTRADA_REAL') or record.get('ENTRADAR') or ''
+        item['salida_real'] = record.get('SALIDA_REAL') or record.get('SALIDAR') or ''
+        item['horas_trabajadas'] = record.get('HS_TRABAJADAS') or ''
+        enriched.append(item)
+    return enriched
+
+
 def _group_excel_routes(rows: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
     grouped: dict[str, list[dict[str, Any]]] = {}
     for row in rows:
@@ -1417,6 +1573,126 @@ async def list_km_destinos():
     return {"destinos": DESTINOS_KM, "feriados": await _load_holidays()}
 
 
+async def _ensure_hhee_db() -> None:
+    HHEE_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    async with aiosqlite.connect(HHEE_DB_PATH) as db:
+        await db.execute("""CREATE TABLE IF NOT EXISTS hhee_periodos (id INTEGER PRIMARY KEY AUTOINCREMENT, anio INTEGER NOT NULL, mes INTEGER NOT NULL, version INTEGER NOT NULL DEFAULT 1, creado_en TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(anio, mes, version))""")
+        await db.execute("""CREATE TABLE IF NOT EXISTS hhee_resumen_legajo (periodo_id INTEGER NOT NULL, legajo TEXT NOT NULL, nombre TEXT, sector TEXT, funcion TEXT, hs_50 REAL, complementarias REAL, hs_100 REAL, domingos REAL, feriados REAL, total_horas REAL, viajes REAL, PRIMARY KEY(periodo_id, legajo))""")
+        await db.commit()
+
+
+async def _save_hhee_period(year: int, month: int, result: dict[str, Any]) -> None:
+    await _ensure_hhee_db()
+    async with aiosqlite.connect(HHEE_DB_PATH) as db:
+        cursor = await db.execute("SELECT COALESCE(MAX(version),0) FROM hhee_periodos WHERE anio=? AND mes=?", (year, month))
+        row = await cursor.fetchone()
+        version = int(row[0] or 0) + 1
+        cur = await db.execute("INSERT INTO hhee_periodos(anio,mes,version) VALUES(?,?,?)", (year, month, version))
+        period_id = cur.lastrowid
+        for item in result.get('rows', []):
+            await db.execute("INSERT INTO hhee_resumen_legajo(periodo_id,legajo,nombre,sector,funcion,hs_50,complementarias,hs_100,domingos,feriados,total_horas,viajes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", (period_id, item.get('legajo',''), item.get('nombre',''), item.get('sector',''), item.get('funcion',''), item.get('hs_50',0), item.get('complementarias',0), item.get('hs_100',0), item.get('domingos',0), item.get('feriados',0), item.get('total_horas',0), item.get('viajes',0)))
+        await db.commit()
+
+
+@router.post("/informe-hhee/procesar")
+async def procesar_informe_hhee(req: InformeHheeRequest):
+    if not req.files:
+        raise HTTPException(status_code=400, detail="Seleccione al menos un archivo.")
+    try:
+        result = _process_hhee_files(req.files, req.dias_habiles)
+        if req.year and req.month:
+            await _save_hhee_period(req.year, req.month, result)
+            result['periodo_guardado'] = {'anio': req.year, 'mes': req.month}
+        return result
+    except Exception as exc:
+        logger.exception("No se pudo procesar el informe de horas extras.")
+        raise HTTPException(status_code=400, detail=f"No se pudo procesar los archivos: {exc}") from exc
+
+
+@router.post("/informe-hhee/exportar.xlsx")
+async def exportar_informe_hhee(req: InformeHheeExportRequest):
+    workbook = Workbook()
+    acumulado = workbook.active
+    acumulado.title = "ACUMULADO"
+    headers = ["N°", "Legajo", "Apellido Nombre", "Sector", "Función", "Hs 50%", "Hs Complementarias", "Hs 100%", "Hs Domingo", "Hs Feriados", "Total Hs", "Promedio por chofer", "Viajes TPR", "Promedio viajes"]
+    acumulado.append(headers)
+    for index, row in enumerate(req.rows, start=1):
+        acumulado.append([index, row.get("legajo", ""), row.get("nombre", ""), row.get("sector", ""), row.get("funcion", ""), row.get("hs_50", 0), row.get("complementarias", 0), row.get("hs_100", 0), row.get("domingos", 0), row.get("feriados", 0), row.get("total_horas", 0), row.get("promedio_horas", 0), row.get("viajes", 0), row.get("promedio_viajes", 0)])
+    detalle = workbook.create_sheet("DETALLE POR CHOFER")
+    detalle.append(headers)
+    for index, row in enumerate(req.rows, start=1):
+        detalle.append([index, row.get("legajo", ""), row.get("nombre", ""), row.get("sector", ""), row.get("funcion", ""), row.get("hs_50", 0), row.get("complementarias", 0), row.get("hs_100", 0), row.get("domingos", 0), row.get("feriados", 0), row.get("total_horas", 0), row.get("promedio_horas", 0), row.get("viajes", 0), row.get("promedio_viajes", 0)])
+    resumen = workbook.create_sheet("RESUMEN")
+    resumen.append(["Resumen ejecutivo"])
+    resumen.append(["Tope de horas", req.resumen.get("tope_horas", 76)])
+    resumen.append(["Días hábiles", req.resumen.get("dias_habiles", 19)])
+    resumen.append(["Choferes excedidos", req.resumen.get("excedidos_total", 0)])
+    resumen.append([])
+    resumen.append(["Sector", "Choferes sobre el tope"])
+    for sector, count in (req.resumen.get("excedidos_por_sector") or {}).items():
+        resumen.append([sector, count])
+    resumen.append([])
+    resumen.append(["Concepto", "Total"])
+    for key, label in (("hs_50", "Hs 50%"), ("complementarias", "Complementarias"), ("hs_100", "Hs 100%"), ("domingos", "Domingos"), ("feriados", "Feriados"), ("total_horas", "Total horas")):
+        resumen.append([label, req.totals.get(key, 0)])
+    validaciones = workbook.create_sheet("VALIDACIONES")
+    validaciones.append(["Tipo", "Detalle", "Registros"])
+    for source in req.sources:
+        validaciones.append(["Archivo", source.get("archivo", ""), source.get("registros", 0)])
+    for issue in req.issues:
+        validaciones.append(["Advertencia", issue, ""])
+    for sheet in (acumulado, detalle, resumen, validaciones):
+        sheet.freeze_panes = "A2"
+        sheet.auto_filter.ref = sheet.dimensions
+        for cell in sheet[1]:
+            cell.font = cell.font.copy(bold=True, color="FFFFFF")
+            cell.fill = PatternFill("solid", fgColor="1F4E78")
+        for column in sheet.columns:
+            letter = column[0].column_letter
+            sheet.column_dimensions[letter].width = min(max(max(len(str(c.value or "")) for c in column) + 2, 10), 32)
+    for sheet in (acumulado, detalle):
+        for row in sheet.iter_rows(min_row=2, min_col=6, max_col=14):
+            for cell in row:
+                if isinstance(cell.value, (int, float)):
+                    cell.number_format = "0.00"
+    stream = io.BytesIO()
+    workbook.save(stream)
+    stream.seek(0)
+    safe_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", req.filename or "Informe_Horas_Extras.xlsx")
+    if not safe_name.lower().endswith(".xlsx"):
+        safe_name += ".xlsx"
+    return StreamingResponse(stream, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": f'attachment; filename="{safe_name}"'})
+
+
+@router.get("/informe-hhee/comparacion")
+async def comparar_informe_hhee(year: int, sector: str = ""):
+    await _ensure_hhee_db()
+    async with aiosqlite.connect(HHEE_DB_PATH) as db:
+        cursor = await db.execute("SELECT id, mes FROM hhee_periodos p WHERE anio=? AND version=(SELECT MAX(version) FROM hhee_periodos p2 WHERE p2.anio=p.anio AND p2.mes=p.mes) ORDER BY mes", (year,))
+        periods = await cursor.fetchall()
+        result = []
+        for period_id, month in periods:
+            scope = " AND UPPER(COALESCE(funcion,'')) NOT LIKE '%LARGA DISTANCIA%'"
+            params: list[Any] = [period_id]
+            if sector:
+                scope += " AND UPPER(TRIM(COALESCE(sector,''))) = UPPER(TRIM(?))"
+                params.append(sector)
+            cur = await db.execute(f"SELECT COALESCE(SUM(hs_50),0),COALESCE(SUM(complementarias),0),COALESCE(SUM(hs_100),0),COALESCE(SUM(domingos),0),COALESCE(SUM(feriados),0),COALESCE(SUM(total_horas),0),COUNT(*) FROM hhee_resumen_legajo WHERE periodo_id=? {scope}", params)
+            row = await cur.fetchone()
+            sec_cur = await db.execute(f"SELECT COALESCE(sector,'Sin sector'), COALESCE(SUM(total_horas),0) FROM hhee_resumen_legajo WHERE periodo_id=? {scope} GROUP BY sector", params)
+            sectores = [{'sector': x[0], 'total_horas': x[1]} for x in await sec_cur.fetchall()]
+            result.append({'mes': month, 'hs_50': row[0], 'complementarias': row[1], 'hs_100': row[2], 'domingos': row[3], 'feriados': row[4], 'total_horas': row[5], 'choferes': row[6], 'sectores': sectores})
+    return {'anio': year, 'sector': sector, 'meses': result}
+
+
+@router.get("/informe-hhee/sectores")
+async def sectores_informe_hhee():
+    await _ensure_hhee_db()
+    async with aiosqlite.connect(HHEE_DB_PATH) as db:
+        cursor = await db.execute("SELECT DISTINCT TRIM(sector) FROM hhee_resumen_legajo WHERE TRIM(COALESCE(sector,'')) <> '' ORDER BY 1")
+        return {'sectores': [row[0] for row in await cursor.fetchall()]}
+
+
 @router.post("/excel/consultar")
 async def consultar_excel(req: ExcelConsultaRequest, request: Request):
     try:
@@ -1429,6 +1705,7 @@ async def consultar_excel(req: ExcelConsultaRequest, request: Request):
     try:
         oracle_rows = _query_oracle_raw_sql(sql)
         consolidated = await _consolidate_excel_rows(excel_rows, oracle_rows)
+        consolidated = await _enrich_viajes_with_presencias(consolidated)
         import_id, consolidated = await _store_viajes_importacion(
             req.filename,
             content,
@@ -1582,7 +1859,7 @@ async def exportar_excel(req: ExcelExportRequest):
         route_col = positions.get("Num.Hoj.Ru")
         if not route_col:
             raise ValueError("No existe la columna Num.Hoj.Ru")
-        extra_headers = ["KM al 100", "Pernocte", "Torito", "DNI", "Nombre del chofer", "Día Viaje", "Hoja Física Presente", "Estado cálculo KM 100", "KM Oracle ida", "KM Oracle regreso", "% global 100", "KM Oracle al 100", "KM Oracle total", "Sucursales editadas"]
+        extra_headers = ["KM al 100", "Pernocte", "Torito", "Nombre del chofer", "Carga/descarga", "Día Viaje", "Hoja Física Presente", "Estado cálculo KM 100", "KM Oracle ida", "KM Oracle regreso", "% global 100", "KM Oracle al 100", "KM Oracle total", "Sucursales editadas"]
         start_col = sheet.max_column + 1
         for offset, header in enumerate(extra_headers):
             sheet.cell(row=1, column=start_col + offset, value=header)
@@ -1595,8 +1872,8 @@ async def exportar_excel(req: ExcelExportRequest):
             sheet.cell(row=row_number, column=start_col, value=row.get("km_al_100", ""))
             sheet.cell(row=row_number, column=start_col + 1, value=1 if row.get("pernocte") else "")
             sheet.cell(row=row_number, column=start_col + 2, value=1 if row.get("torito") else "")
-            sheet.cell(row=row_number, column=start_col + 3, value=row.get("nrodoc", ""))
-            sheet.cell(row=row_number, column=start_col + 4, value=row.get("nombre", ""))
+            sheet.cell(row=row_number, column=start_col + 3, value=row.get("nombre", ""))
+            sheet.cell(row=row_number, column=start_col + 4, value="Sí" if len(row.get("sucursales") or []) > 1 else "No")
             fecha_col = positions.get('Fecha viaj')
             original_fecha = sheet.cell(row_number, fecha_col).value if fecha_col else None
             fecha = row.get('fecha_viaje', original_fecha)

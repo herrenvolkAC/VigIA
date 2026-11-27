@@ -26,6 +26,7 @@ from db.rendimiento_historico import (
 )
 from routers.productividad_analisis import _query_productive_db_sql
 from routers.auth_local import current_auth
+from routers.rendimiento_produccion_oracle import query_production
 
 
 router = APIRouter(prefix="/api/rendimiento-online", tags=["rendimiento-online"])
@@ -1292,6 +1293,24 @@ async def get_tablero(turno: str = Query("manana")):
         raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"No se pudo calcular rendimiento online: {exc}") from exc
+
+
+@router.get("/produccion/oracle")
+async def get_produccion_oracle(
+    fecha_desde: str = Query(...), fecha_hasta: str = Query(...), operacion: str = Query("PICKING"),
+):
+    result = await query_production(fecha_desde, fecha_hasta, _norm(operacion))
+    sector_divisions = _division_by_sector(_standard_map())
+    detail = []
+    for row in result["rows"]:
+        sector = _normalize_sector(row.get("SECTOR")) or "SIN SECTOR"
+        division = sector_divisions.get(sector) or _division_from_productive_id(row.get("DIVISION_ID")) or "SIN MAPEAR"
+        detail.append({
+            "fecha": _date_from_oracle_number(row.get("FECHA")),
+            "division": division, "sector": sector,
+            "cantidad": float(row.get("CANTIDAD") or 0), "etapas": int(row.get("ETAPAS") or 0),
+        })
+    return {key: value for key, value in result.items() if key != "rows"} | {"detalle": detail}
 
 
 @router.get("/produccion")

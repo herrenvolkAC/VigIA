@@ -27,11 +27,12 @@ from pathlib import Path
 from typing import Any
 
 import aiosqlite
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from db.schema import DB_PATH
+from db.paths import resolve_db_path
 from db.auth import attach_auth_db, auth_db
 from routers.auth_local import current_auth
 from utils.usage_log import write_usage_event
@@ -48,6 +49,7 @@ except Exception:  # pragma: no cover
 
 
 router = APIRouter(prefix="/api/rrhh", tags=["rrhh-novedades"])
+control_presencia_router = APIRouter(prefix="/api/control-presencia", tags=["control-presencia"])
 logger = logging.getLogger("vigia.rrhh_novedades")
 SQLITE_BUSY_TIMEOUT_SECONDS = int(os.getenv("VIGIA_SQLITE_BUSY_TIMEOUT_SECONDS", "60") or "60")
 SQLITE_BUSY_TIMEOUT_MS = SQLITE_BUSY_TIMEOUT_SECONDS * 1000
@@ -55,12 +57,19 @@ SQLITE_BUSY_TIMEOUT_MS = SQLITE_BUSY_TIMEOUT_SECONDS * 1000
 SOURCE_ROOT = Path(__file__).parent.parent / "Docs" / "Panel_Choferes" / "PROCESADOS"
 DEFAULT_RRHH_IMPORT_LOG_DIR = Path(__file__).parent.parent / "logs" / "rrhh_importaciones"
 ROOT_DIR = Path(__file__).parent.parent
+AUSENCIAS_GESTION_DB_PATH = resolve_db_path("VIGIA_AUSENTISMO_DB_PATH", "ausentismo.db", ROOT_DIR)
 DEFAULT_RRHH_LOGISTIC_WINDOWS_PATH = ROOT_DIR / "config" / "rrhh_jornadas_logisticas.json"
 JAVA_HELPER_SRC = ROOT_DIR / "scripts" / "OracleProductividadQuery.java"
 JAVA_BUILD_DIR = ROOT_DIR / "scripts" / "java_build"
 FULL_ACCESS_ROLES = {"admin", "rrhh"}
 IMPORT_ROLES = {"admin", "rrhh"}
 RRHH_SCOPE_MODULE = "novedades_cd"
+PROGRAMMED_ABSENCE_CODES = {
+    "77", "119", "155", "222", "285", "295", "384", "387", "433", "440", "441",
+    "450", "470", "474", "475", "476", "477", "478", "479", "493", "1285", "1440",
+    "8285", "8310", "8333", "8440", "8444",
+}
+HOME_OFFICE_CODE = "159"
 _rrhh_import_lock: asyncio.Lock | None = None
 _rrhh_monitor_task: asyncio.Task | None = None
 _rrhh_monitor_stop: asyncio.Event | None = None
@@ -2623,6 +2632,11 @@ def _query_rrhh_presencias_jdbc(fecha: str, legajos: list[str]) -> list[dict[str
     _ensure_rrhh_java_helper_compiled()
     jdbc_url = f"jdbc:oracle:thin:@//{host}:{port}/{service_name}"
     classpath = os.pathsep.join([str(JAVA_BUILD_DIR), ojdbc_jar])
+    # La columna FECHA de T_VTADOT_ZHR_PRESENCIAS se almacena como YYYYMMDD
+    # (por ejemplo 20261116), aunque el resto del backend trabaja en ISO.
+    fecha_oracle = re.sub(r"[^0-9]", "", str(fecha))
+    if len(fecha_oracle) == 8 and "-" in str(fecha):
+        fecha_oracle = str(fecha).replace("-", "")
     command = [
         java_bin,
         "-cp",
@@ -2631,8 +2645,8 @@ def _query_rrhh_presencias_jdbc(fecha: str, legajos: list[str]) -> list[dict[str
         jdbc_url,
         user,
         password,
-        fecha,
-        fecha,
+        fecha_oracle,
+        fecha_oracle,
         "rrhh_presencias",
         ",".join(clean_legajos),
     ]
@@ -2653,18 +2667,41 @@ def _query_rrhh_presencias_jdbc(fecha: str, legajos: list[str]) -> list[dict[str
 
 def _oracle_time_text(*values: Any) -> str | None:
     for value in values:
+        if isinstance(value, datetime):
+            return value.strftime("%H:%M:%S")
+        if isinstance(value, time):
+            return value.strftime("%H:%M:%S")
+        if isinstance(value, (int, float)) and 0 <= float(value) < 24:
+            total_minutes = round(float(value) * 60)
+            return f"{total_minutes // 60:02d}:{total_minutes % 60:02d}:00"
         text = _norm(value)
         if not text:
             continue
+        compact_datetime = re.search(r"(?:^|\s)(\d{8})\s+(\d{6})(?:$|\s)", text)
+        if compact_datetime:
+            text = compact_datetime.group(2)
+        if re.fullmatch(r"\d+(?:[.,]\d+)?", text):
+            numeric = float(text.replace(',', '.'))
+            if 0 <= numeric < 24:
+                total_minutes = round(numeric * 60)
+                return f"{total_minutes // 60:02d}:{total_minutes % 60:02d}:00"
         match = re.search(r"(\d{1,2}):(\d{2})(?::(\d{2}))?", text)
+        if not match:
+            match = re.search(r"\b(\d{1,2})[.](\d{2})(?:[.](\d{2}))?\b", text)
+        if not match and re.fullmatch(r"\d{3,4}", text):
+            padded = text.zfill(4)
+            match = re.match(r"(\d{2})(\d{2})", padded)
+        if not match and re.fullmatch(r"\d{6}", text):
+            match = re.match(r"(\d{2})(\d{2})(\d{2})", text)
         if match:
-            return f"{int(match.group(1)):02d}:{int(match.group(2)):02d}:{int(match.group(3) or 0):02d}"
+            seconds = match.group(3) if len(match.groups()) >= 3 else "0"
+            return f"{int(match.group(1)):02d}:{int(match.group(2)):02d}:{int(seconds or 0):02d}"
     return None
 
 
 def _oracle_activity_schedule(row: dict[str, Any]) -> dict[str, Any]:
     descripcion = _norm(row.get("PLAN_HORARIO"))
-    start = _oracle_time_text(row.get("HORA_INICIO"), row.get("ENTRADAT"))
+    start = _oracle_theoretical_start(row)
     end = _oracle_time_text(row.get("FECHA_FIN"), row.get("SALIDAT"))
     hours = _to_hours(row.get("HORAS_TEORICAS"))
     if descripcion:
@@ -2680,6 +2717,17 @@ def _oracle_activity_schedule(row: dict[str, Any]) -> dict[str, Any]:
             parsed["fin"] = end[:5]
         return parsed
     return {"descripcion": "", "inicio": (start or "")[:5], "fin": (end or "")[:5], "horas": hours}
+
+
+def _oracle_theoretical_start(row: dict[str, Any]) -> str | None:
+    """Normaliza el inicio teórico; Oracle lo expone con nombres distintos según la vista."""
+    for key in ("HORA_INICIO", "ENTRADAT", "INGRESO_TEORICO", "HORA_ENTRADA_TEORICA", "HORARIO_TEORICO", "HORA_TEORICA"):
+        value = _oracle_time_text(row.get(key))
+        if value:
+            return value
+    # PLAN_HORARIO es un código (por ejemplo 9130/8140), no una hora.
+    # Nunca debe interpretarse como HHMM.
+    return None
 
 
 def _latest_legajero_rows_for_oracle(cur: sqlite3.Cursor) -> list[dict[str, Any]]:
@@ -3003,7 +3051,17 @@ def _presence_status(
         return {"estado": "sin_fichada", "estado_label": "Sin fichada", "disponible": False}
     entrada, salida = _presence_entry_exit(oracle_row, fecha_iso)
     hs_trabajadas = _presence_hours(oracle_row.get("HS_TRABAJADAS"))
-    has_presence = bool(_norm(oracle_row.get("ENTRADA_REAL")) or _norm(oracle_row.get("SALIDA_REAL")) or hs_trabajadas > 0)
+    # ENTRADAR/SALIDAR son las fichadas crudas; ENTRADA_REAL/SALIDA_REAL
+    # pueden venir vacías en jornadas todavía abiertas.
+    has_presence = bool(
+        _norm(oracle_row.get("ENTRADA_REAL"))
+        or _norm(oracle_row.get("SALIDA_REAL"))
+        or _norm(oracle_row.get("ENTRADAR"))
+        or _norm(oracle_row.get("SALIDAR"))
+        or entrada
+        or salida
+        or hs_trabajadas > 0
+    )
     if reason_kind in {"vacaciones", "franco", "home_office"} and not has_presence:
         labels = {"vacaciones": "Vacaciones", "franco": "Franco", "home_office": "Home Office"}
         return {"estado": reason_kind, "estado_label": labels[reason_kind], "disponible": False}
@@ -4534,7 +4592,7 @@ async def get_indicadores(
     }
 
 
-@router.get("/presencias/filtros")
+@control_presencia_router.get("/filtros")
 async def get_presencias_filtros(request: Request):
     auth = await _require_auth(request)
     op_window = _rrhh_operational_window()
@@ -4594,6 +4652,17 @@ async def get_presencias_filtros(request: Request):
                 funcion_name = row["funcion"]
                 if sector_name and funcion_name:
                     sector_funciones.setdefault(sector_name, []).append(funcion_name)
+        async with db.execute(
+            f"""
+            SELECT DISTINCT COALESCE(NULLIF(TRIM(l.desc_grupo_personal), ''), 'Sin grupo') value
+            FROM latest_legajero l
+            JOIN rrhh_personas persona_activa ON persona_activa.legajo = l.legajo AND persona_activa.active = 1
+            WHERE {filter_vis} AND TRIM(COALESCE(l.fecha_baja, '')) = ''
+            ORDER BY value
+            """,
+            (),
+        ) as cur:
+            grupos = [row["value"] for row in await cur.fetchall()]
     return {
         "fecha": op_window["fecha"],
         "jornada_inicio": op_window["inicio"],
@@ -4605,7 +4674,7 @@ async def get_presencias_filtros(request: Request):
         "jornada_margen_ingreso_minutos": op_window["jornada_margen_ingreso_minutos"],
         "consultado_en": op_window["now"].strftime("%Y-%m-%d %H:%M:%S"),
         "restricted": not _can_see_all(auth),
-        "filters": {"sectores": sectores, "funciones": funciones, "sector_funciones": sector_funciones},
+        "filters": {"sectores": sectores, "funciones": funciones, "sector_funciones": sector_funciones, "grupos": grupos},
     }
 
 
@@ -4706,8 +4775,8 @@ async def get_presencias(
                 "estado": status["estado"],
                 "estado_label": status["estado_label"],
                 "disponible": status["disponible"],
-                "entrada_real": (oracle_row or {}).get("ENTRADA_REAL") or "",
-                "salida_real": (oracle_row or {}).get("SALIDA_REAL") or "",
+                "entrada_real": (oracle_row or {}).get("ENTRADA_REAL") or (oracle_row or {}).get("ENTRADAR") or "",
+                "salida_real": (oracle_row or {}).get("SALIDA_REAL") or (oracle_row or {}).get("SALIDAR") or "",
                 "hs_trabajadas": _presence_display_hours(
                     oracle_row,
                     fecha_iso,
@@ -4759,6 +4828,593 @@ async def get_presencias(
         "estados": estados,
         "rows": detail,
     }
+
+
+async def _rrhh_oracle_legajero_scope(request: Request, auth: dict[str, Any], sector: str, cargo: str, grupo: str, persona: str) -> list[dict[str, Any]]:
+    where = [_visibility_sql(auth, "l", "l.desc_sector_generico")]
+    args: list[Any] = []
+    _append_multi_filter(where, args, "l.desc_sector_generico", _multi_query_values(request, "sector", sector))
+    _append_multi_filter(where, args, "COALESCE(NULLIF(TRIM(l.desc_funcion), ''), NULLIF(TRIM(l.desc_posicion), ''), 'Sin funcion')", _multi_query_values(request, "cargo", cargo))
+    _append_multi_filter(where, args, "COALESCE(NULLIF(TRIM(l.desc_grupo_personal), ''), 'Sin grupo')", _multi_query_values(request, "grupo", grupo))
+    _append_persona_filter(where, args, persona, record_alias="l", legajero_alias="l", name_columns=("l.nombre",))
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        await _ensure_consolidated_temp(db, actividad=False, sanciones=False, fichadas=False)
+        async with db.execute(f"""
+            SELECT l.legajo, l.nombre,
+                   COALESCE(NULLIF(TRIM(l.desc_sector_generico), ''), 'Sin sector') sector,
+                   COALESCE(NULLIF(TRIM(l.desc_funcion), ''), NULLIF(TRIM(l.desc_posicion), ''), 'Sin funcion') funcion,
+                   COALESCE(NULLIF(TRIM(l.desc_grupo_personal), ''), 'Sin grupo') grupo
+            FROM latest_legajero l
+            JOIN rrhh_personas p ON p.legajo=l.legajo AND p.active=1
+            WHERE {' AND '.join(where)} AND TRIM(COALESCE(l.fecha_baja, ''))='' AND TRIM(COALESCE(l.legajo, ''))<>''
+            ORDER BY l.nombre COLLATE NOCASE, l.legajo
+        """, args) as cur:
+            return [dict(row) for row in await cur.fetchall()]
+
+
+async def _rrhh_oracle_presence_range(legajos: list[str], start: datetime, end: datetime) -> list[dict[str, Any]]:
+    if (end.date() - start.date()).days > 31:
+        raise HTTPException(status_code=400, detail="El rango máximo de consulta es de 32 días.")
+    dates = _dates_between(start - timedelta(days=1), end + timedelta(days=1))
+    rows: list[dict[str, Any]] = []
+    try:
+        for oracle_date in dates:
+            for index in range(0, len(legajos), 850):
+                rows.extend(await asyncio.to_thread(_query_rrhh_presencias_jdbc, oracle_date, legajos[index:index + 850]))
+    except RuntimeError as exc:
+        logger.warning("No se pudo consultar Oracle para ausencias/jornadas: %s", exc)
+        raise HTTPException(status_code=500, detail=f"No se pudo consultar Oracle: {exc}") from exc
+    return rows
+
+
+def _rrhh_presence_interval(row: dict[str, Any]) -> tuple[datetime | None, datetime | None]:
+    raw_date = _norm(row.get("FECHA"))
+    row_date = f"{raw_date[:4]}-{raw_date[4:6]}-{raw_date[6:8]}" if re.fullmatch(r"\d{8}", raw_date) else ""
+    return _presence_entry_exit(row, row_date or date.today().isoformat())
+
+
+def _rrhh_planned_schedule(records: list[dict[str, Any]], query_end: datetime) -> dict[str, Any]:
+    """Obtiene el plan horario del registro más cercano y detecta un inicio aún futuro."""
+    candidates: list[tuple[datetime | None, str, str]] = []
+    for record in records:
+        plan = _norm(record.get("PLAN_HORARIO"))
+        raw_date = _norm(record.get("FECHA"))
+        start_text = _oracle_theoretical_start(record)
+        planned_start = None
+        if re.fullmatch(r"\d{8}", raw_date) and start_text:
+            try:
+                planned_start = datetime.combine(
+                    date(int(raw_date[:4]), int(raw_date[4:6]), int(raw_date[6:8])),
+                    time.fromisoformat(start_text),
+                )
+            except ValueError:
+                pass
+        if plan or planned_start:
+            candidates.append((planned_start, plan, start_text[:5] if start_text else ""))
+    if not candidates:
+        return {"plan_horario": "", "inicio_planificado": None, "turno_no_iniciado": False}
+    future = sorted((item for item in candidates if item[0] and item[0] > query_end), key=lambda item: item[0])
+    chosen = future[0] if future else min(candidates, key=lambda item: abs(((item[0] or query_end) - query_end).total_seconds()))
+    return {
+        "plan_horario": chosen[1],
+        "inicio_planificado": chosen[0],
+        "turno_no_iniciado": bool(chosen[0] and chosen[0] > query_end),
+    }
+
+
+def _rrhh_turno_for_schedule(start: datetime | None) -> str:
+    if not start:
+        return "SIN_TURNO"
+    if 6 <= start.hour < 14:
+        return "MAÑANA"
+    if 14 <= start.hour < 22:
+        return "TARDE"
+    return "NOCHE"
+
+
+def _rrhh_has_out_of_schedule_entry(records: list[dict[str, Any]]) -> bool:
+    """Detecta ingresos a más de una hora del inicio previsto informado por Oracle."""
+    for record in records:
+        entry, _ = _rrhh_presence_interval(record)
+        raw_date = _norm(record.get("FECHA"))
+        start_text = _oracle_theoretical_start(record)
+        if not entry or not re.fullmatch(r"\d{8}", raw_date) or not start_text:
+            continue
+        try:
+            planned = datetime.combine(
+                date(int(raw_date[:4]), int(raw_date[4:6]), int(raw_date[6:8])),
+                time.fromisoformat(start_text),
+            )
+        except ValueError:
+            continue
+        if abs((entry - planned).total_seconds()) > 60 * 60:
+            return True
+    return False
+
+
+async def init_ausencias_gestion_db() -> None:
+    """Inicializa la base aislada de gestión manual de ausentismo."""
+    AUSENCIAS_GESTION_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    async with aiosqlite.connect(AUSENCIAS_GESTION_DB_PATH) as db:
+        await db.execute("""CREATE TABLE IF NOT EXISTS ausencias_gestion (
+            legajo TEXT NOT NULL, fecha DATE NOT NULL, turno TEXT NOT NULL DEFAULT 'SIN_TURNO',
+            estado TEXT NOT NULL DEFAULT 'PENDIENTE', tipo_ausencia TEXT NOT NULL DEFAULT '', motivo TEXT NOT NULL DEFAULT '',
+            fecha_retorno DATE, proxima_citacion DATE, observacion TEXT NOT NULL DEFAULT '', es_prolongada INTEGER NOT NULL DEFAULT 0,
+            updated_by TEXT NOT NULL, updated_at TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1,
+            PRIMARY KEY (legajo, fecha, turno))""")
+        await db.execute("""CREATE TABLE IF NOT EXISTS ausencias_gestion_audit (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, legajo TEXT NOT NULL, fecha DATE NOT NULL, turno TEXT NOT NULL,
+            anterior_json TEXT, nuevo_json TEXT NOT NULL, usuario TEXT NOT NULL, fecha_actualizacion TEXT NOT NULL)""")
+        await db.execute("""CREATE INDEX IF NOT EXISTS idx_ausencias_gestion_audit_caso
+            ON ausencias_gestion_audit(legajo, fecha, turno, id)""")
+        await db.execute("""CREATE TABLE IF NOT EXISTS jornadas_extensas_comentarios (
+            legajo TEXT NOT NULL, fecha DATE NOT NULL, comentario TEXT NOT NULL DEFAULT '',
+            updated_by TEXT NOT NULL, updated_at TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1,
+            PRIMARY KEY (legajo, fecha))""")
+        await db.execute("""CREATE TABLE IF NOT EXISTS jornadas_extensas_comentarios_audit (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, legajo TEXT NOT NULL, fecha DATE NOT NULL,
+            anterior_json TEXT, nuevo_json TEXT NOT NULL, usuario TEXT NOT NULL, fecha_actualizacion TEXT NOT NULL)""")
+        await db.execute("""CREATE TABLE IF NOT EXISTS ausentismo_codigos_sap (
+            codigo TEXT PRIMARY KEY, motivo TEXT NOT NULL DEFAULT '', sap TEXT NOT NULL DEFAULT '', ssff TEXT NOT NULL DEFAULT '',
+            dc TEXT NOT NULL DEFAULT '', fc TEXT NOT NULL DEFAULT '', observacion TEXT NOT NULL DEFAULT '',
+            source_file TEXT NOT NULL, updated_by TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+        await db.execute("""CREATE TABLE IF NOT EXISTS ausentismo_legajo_codigos (
+            legajo TEXT PRIMARY KEY, codigo TEXT NOT NULL, nombre TEXT NOT NULL DEFAULT '', unidad TEXT NOT NULL DEFAULT '',
+            sector TEXT NOT NULL DEFAULT '', funcion TEXT NOT NULL DEFAULT '', area_personal TEXT NOT NULL DEFAULT '',
+            source_file TEXT NOT NULL, updated_by TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+        await db.execute("""CREATE TABLE IF NOT EXISTS ausentismo_importaciones (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, tipo TEXT NOT NULL, archivo TEXT NOT NULL, filas INTEGER NOT NULL,
+            usuario TEXT NOT NULL, fecha_importacion TEXT NOT NULL)""")
+        await db.commit()
+
+
+def _uploaded_ausentismo_rows(path: Path) -> tuple[str, list[dict[str, Any]]]:
+    rows = _read_workbook_rows(path)
+    if not rows:
+        raise HTTPException(400, "La planilla no contiene filas.")
+    headers = _unique_headers(rows[0])
+    if "codigo" not in headers:
+        raise HTTPException(400, "La planilla debe incluir la columna CODIGO.")
+    result: list[dict[str, Any]] = []
+    for row in rows[1:]:
+        if not any(value not in (None, "") for value in row):
+            continue
+        result.append({headers[index]: row[index] if index < len(row) else None for index in range(len(headers))})
+    if "legajo" in headers:
+        return "legajos", result
+    if "motivo" in headers:
+        return "catalogo", result
+    raise HTTPException(400, "No se reconoció la estructura. Use el catálogo SAP o la planilla de códigos por legajo.")
+
+
+async def _ausentismo_config_summary() -> dict[str, Any]:
+    async with aiosqlite.connect(AUSENCIAS_GESTION_DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute("SELECT COUNT(*) cantidad, MAX(updated_at) actualizado_en FROM ausentismo_codigos_sap") as cur:
+            catalogo = dict(await cur.fetchone())
+        async with db.execute("SELECT COUNT(*) cantidad, MAX(updated_at) actualizado_en FROM ausentismo_legajo_codigos") as cur:
+            legajos = dict(await cur.fetchone())
+        async with db.execute("SELECT tipo, archivo, filas, usuario, fecha_importacion FROM ausentismo_importaciones ORDER BY id DESC LIMIT 5") as cur:
+            imports = [dict(row) for row in await cur.fetchall()]
+    return {"catalogo": catalogo, "legajos": legajos, "programadas": len(PROGRAMMED_ABSENCE_CODES), "importaciones": imports}
+
+
+@control_presencia_router.get("/configuracion-ausentismo")
+async def get_configuracion_ausentismo(request: Request):
+    auth = await _require_auth(request)
+    _require_rrhh_write_role(auth)
+    return await _ausentismo_config_summary()
+
+
+@control_presencia_router.post("/configuracion-ausentismo/importar")
+async def importar_configuracion_ausentismo(request: Request, archivo: UploadFile = File(...)):
+    auth = await _require_auth(request)
+    _require_rrhh_write_role(auth)
+    suffix = Path(archivo.filename or "").suffix.lower()
+    if suffix not in {".xlsx", ".xls"}:
+        raise HTTPException(400, "Seleccione un archivo Excel (.xlsx o .xls).")
+    content = await archivo.read()
+    if not content or len(content) > 20 * 1024 * 1024:
+        raise HTTPException(400, "El archivo está vacío o supera 20 MB.")
+    with tempfile.TemporaryDirectory() as temp_dir:
+        path = Path(temp_dir) / f"importacion{suffix}"
+        path.write_bytes(content)
+        kind, rows = _uploaded_ausentismo_rows(path)
+    if not rows:
+        raise HTTPException(400, "La planilla no tiene registros para importar.")
+    now, user, filename = _now(), auth.get("username") or "", Path(archivo.filename or "planilla.xlsx").name
+    async with aiosqlite.connect(AUSENCIAS_GESTION_DB_PATH, timeout=30) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        if kind == "catalogo":
+            await db.execute("DELETE FROM ausentismo_codigos_sap")
+            values = []
+            for row in rows:
+                code = _norm_codigo(row.get("codigo"))
+                if code:
+                    values.append((code, _norm(row.get("motivo")), _norm(row.get("sap")), _norm(row.get("ssff")), _norm(row.get("dc")), _norm(row.get("fc")), _norm(row.get("just_no_just")), filename, user, now))
+            await db.executemany("""INSERT INTO ausentismo_codigos_sap (codigo,motivo,sap,ssff,dc,fc,observacion,source_file,updated_by,updated_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?)""", values)
+        else:
+            await db.execute("DELETE FROM ausentismo_legajo_codigos")
+            values = []
+            for row in rows:
+                legajo, code = _norm_legajo(row.get("legajo")), _norm_codigo(row.get("codigo"))
+                if legajo and code:
+                    values.append((legajo, code, _norm(row.get("nombre_del_empleado_o_candidato")), _norm(row.get("desc_unid_organiz")), _norm(row.get("descrip_sector_generico")), _norm(row.get("desc_funcion")), _norm(row.get("area_de_personal")), filename, user, now))
+            await db.executemany("""INSERT INTO ausentismo_legajo_codigos (legajo,codigo,nombre,unidad,sector,funcion,area_personal,source_file,updated_by,updated_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?)""", values)
+        await db.execute("INSERT INTO ausentismo_importaciones (tipo,archivo,filas,usuario,fecha_importacion) VALUES (?,?,?,?,?)", (kind, filename, len(values), user, now))
+        await db.commit()
+    return {"ok": True, "tipo": kind, "filas": len(values), "configuracion": await _ausentismo_config_summary()}
+
+
+async def _rrhh_ausencias_gestion_map(keys: list[tuple[str, str, str]]) -> dict[tuple[str, str, str], dict[str, Any]]:
+    if not keys:
+        return {}
+    where = " OR ".join("(legajo=? AND fecha=? AND turno=?)" for _ in keys)
+    params = [value for key in keys for value in key]
+    async with aiosqlite.connect(AUSENCIAS_GESTION_DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(f"SELECT * FROM ausencias_gestion WHERE {where}", params) as cur:
+            return {(row["legajo"], row["fecha"], row["turno"]): dict(row) for row in await cur.fetchall()}
+
+
+async def _ausentismo_legajo_codes(legajos: list[str]) -> dict[str, str]:
+    if not legajos:
+        return {}
+    placeholders = ",".join("?" for _ in legajos)
+    async with aiosqlite.connect(AUSENCIAS_GESTION_DB_PATH) as db:
+        async with db.execute(f"SELECT legajo, codigo FROM ausentismo_legajo_codigos WHERE legajo IN ({placeholders})", legajos) as cur:
+            return {_norm_legajo(row[0]): _norm_codigo(row[1]) for row in await cur.fetchall()}
+
+
+def _ausentismo_semaforo(codigo: str) -> str:
+    if codigo == "5":
+        return "ROJO"
+    if codigo in {"2", "3"}:
+        return "AMARILLO"
+    return "VERDE"
+
+
+class AusenciaGestionRequest(BaseModel):
+    legajo: str
+    fecha: date
+    turno: str = "SIN_TURNO"
+    estado: str = "PENDIENTE"
+    tipo_ausencia: str = ""
+    motivo: str = ""
+    fecha_retorno: date | None = None
+    proxima_citacion: date | None = None
+    observacion: str = ""
+    es_prolongada: bool = False
+    version: int = 0
+
+
+class JornadaComentarioRequest(BaseModel):
+    legajo: str
+    fecha: date
+    comentario: str = ""
+    version: int = 0
+
+
+async def _jornadas_comentarios_map(keys: list[tuple[str, str]]) -> dict[tuple[str, str], dict[str, Any]]:
+    if not keys:
+        return {}
+    where = " OR ".join("(legajo=? AND fecha=?)" for _ in keys)
+    params = [value for key in keys for value in key]
+    async with aiosqlite.connect(AUSENCIAS_GESTION_DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(f"SELECT * FROM jornadas_extensas_comentarios WHERE {where}", params) as cur:
+            return {(row["legajo"], row["fecha"]): dict(row) for row in await cur.fetchall()}
+
+
+@control_presencia_router.post("/jornadas-extensas/comentario")
+async def save_jornada_extensa_comentario(req: JornadaComentarioRequest, request: Request):
+    auth = await _require_auth(request)
+    _require_rrhh_write_role(auth)
+    legajo, fecha, comentario = _norm_legajo(req.legajo), req.fecha.isoformat(), req.comentario.strip()
+    if not legajo or len(comentario) > 2000:
+        raise HTTPException(400, "Legajo o comentario inválido.")
+    key, user, now = (legajo, fecha), auth.get("username") or "", _now()
+    async with aiosqlite.connect(AUSENCIAS_GESTION_DB_PATH, timeout=30) as db:
+        db.row_factory = aiosqlite.Row
+        await db.execute("BEGIN IMMEDIATE")
+        async with db.execute("SELECT * FROM jornadas_extensas_comentarios WHERE legajo=? AND fecha=?", key) as cur:
+            old = await cur.fetchone()
+        if (old["version"] if old else 0) != req.version:
+            raise HTTPException(409, "El comentario fue modificado por otro usuario. Actualizá la consulta.")
+        new = {"comentario": comentario, "version": req.version + 1, "updated_by": user, "updated_at": now}
+        await db.execute("""INSERT INTO jornadas_extensas_comentarios (legajo,fecha,comentario,updated_by,updated_at,version)
+            VALUES (?,?,?,?,?,?) ON CONFLICT(legajo,fecha) DO UPDATE SET comentario=excluded.comentario,updated_by=excluded.updated_by,updated_at=excluded.updated_at,version=excluded.version""", (*key, comentario, user, now, new["version"]))
+        await db.execute("INSERT INTO jornadas_extensas_comentarios_audit (legajo,fecha,anterior_json,nuevo_json,usuario,fecha_actualizacion) VALUES (?,?,?,?,?,?)", (*key, json.dumps(dict(old), ensure_ascii=False) if old else None, json.dumps(new, ensure_ascii=False), user, now))
+        await db.commit()
+    return {"ok": True, "comentario": new}
+
+
+@control_presencia_router.post("/ausencias/gestion")
+async def save_ausencia_gestion(req: AusenciaGestionRequest, request: Request):
+    auth = await _require_auth(request)
+    _require_rrhh_write_role(auth)
+    legajo, turno = _norm_legajo(req.legajo), _norm(req.turno).upper() or "SIN_TURNO"
+    estado = _norm(req.estado).upper() or "PENDIENTE"
+    if not legajo or turno not in {"MAÑANA", "TARDE", "NOCHE", "SIN_TURNO"}:
+        raise HTTPException(400, "Legajo o turno inválido.")
+    if estado not in {"PENDIENTE", "VALIDADO", "AUSENCIA PREVISTA", "NO CONSIDERAR"}:
+        raise HTTPException(400, "Estado de gestión inválido.")
+    if any(len(value) > limit for value, limit in ((req.tipo_ausencia, 120), (req.motivo, 500), (req.observacion, 2000))):
+        raise HTTPException(400, "Uno de los campos supera el largo permitido.")
+    fecha, now, user = req.fecha.isoformat(), _now(), auth.get("username") or ""
+    key = (legajo, fecha, turno)
+    async with aiosqlite.connect(AUSENCIAS_GESTION_DB_PATH, timeout=30) as db:
+        db.row_factory = aiosqlite.Row
+        await db.execute("BEGIN IMMEDIATE")
+        async with db.execute("SELECT * FROM ausencias_gestion WHERE legajo=? AND fecha=? AND turno=?", key) as cur:
+            old = await cur.fetchone()
+        if (old["version"] if old else 0) != req.version:
+            raise HTTPException(409, "La gestión fue modificada por otro usuario. Actualizá la consulta.")
+        values = {"estado": estado, "tipo_ausencia": req.tipo_ausencia.strip(), "motivo": req.motivo.strip(), "fecha_retorno": req.fecha_retorno.isoformat() if req.fecha_retorno else None, "proxima_citacion": req.proxima_citacion.isoformat() if req.proxima_citacion else None, "observacion": req.observacion.strip(), "es_prolongada": int(req.es_prolongada), "version": req.version + 1}
+        await db.execute("""INSERT INTO ausencias_gestion (legajo,fecha,turno,estado,tipo_ausencia,motivo,fecha_retorno,proxima_citacion,observacion,es_prolongada,updated_by,updated_at,version)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(legajo,fecha,turno) DO UPDATE SET estado=excluded.estado,tipo_ausencia=excluded.tipo_ausencia,motivo=excluded.motivo,fecha_retorno=excluded.fecha_retorno,proxima_citacion=excluded.proxima_citacion,observacion=excluded.observacion,es_prolongada=excluded.es_prolongada,updated_by=excluded.updated_by,updated_at=excluded.updated_at,version=excluded.version""",
+            (*key, values["estado"], values["tipo_ausencia"], values["motivo"], values["fecha_retorno"], values["proxima_citacion"], values["observacion"], values["es_prolongada"], user, now, values["version"]))
+        await db.execute("INSERT INTO ausencias_gestion_audit (legajo,fecha,turno,anterior_json,nuevo_json,usuario,fecha_actualizacion) VALUES (?,?,?,?,?,?,?)", (*key, json.dumps(dict(old), ensure_ascii=False) if old else None, json.dumps(values, ensure_ascii=False), user, now))
+        await db.commit()
+    return {"ok": True, "gestion": {**values, "updated_by": user, "updated_at": now}}
+
+
+@control_presencia_router.get("/ausencias/gestion/historial")
+async def get_ausencia_gestion_historial(
+    request: Request, legajo: str, fecha: date, turno: str = "SIN_TURNO",
+    antes_de: int | None = Query(default=None, gt=0),
+):
+    auth = await _require_auth(request)
+    _require_rrhh_write_role(auth)
+    legajo, turno = _norm_legajo(legajo), _norm(turno).upper() or "SIN_TURNO"
+    if not legajo or turno not in {"MAÑANA", "TARDE", "NOCHE", "SIN_TURNO"}:
+        raise HTTPException(400, "Legajo o turno inválido.")
+
+    page_size = 25
+    params: list[Any] = [legajo, fecha.isoformat(), turno]
+    cursor_clause = ""
+    if antes_de is not None:
+        cursor_clause = " AND id < ?"
+        params.append(antes_de)
+    params.append(page_size + 1)
+    async with aiosqlite.connect(AUSENCIAS_GESTION_DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            f"""SELECT id, usuario, fecha_actualizacion, anterior_json, nuevo_json
+                FROM ausencias_gestion_audit
+                WHERE legajo=? AND fecha=? AND turno=?{cursor_clause}
+                ORDER BY id DESC LIMIT ?""",
+            params,
+        ) as cur:
+            rows = await cur.fetchall()
+    return {
+        "cambios": [
+            {
+                "usuario": row["usuario"],
+                "fecha_actualizacion": row["fecha_actualizacion"],
+                "anterior": json.loads(row["anterior_json"]) if row["anterior_json"] else None,
+                "nuevo": json.loads(row["nuevo_json"]),
+            }
+            for row in rows[:page_size]
+        ],
+        "siguiente": rows[page_size - 1]["id"] if len(rows) > page_size else None,
+    }
+
+
+@control_presencia_router.get("/ausencias")
+async def get_ausencias(request: Request, desde: str, hasta: str, sector: str = "ALL", cargo: str = "ALL", grupo: str = "ALL", persona: str = "", ingreso_teorico_desde: str = "", ingreso_teorico_hasta: str = ""):
+    try:
+        start, end = datetime.fromisoformat(desde), datetime.fromisoformat(hasta)
+        if end <= start:
+            raise ValueError()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Indique un rango de fecha y hora válido.")
+    auth = await _require_auth(request)
+    people = await _rrhh_oracle_legajero_scope(request, auth, sector, cargo, grupo, persona)
+    manual_codes = await _ausentismo_legajo_codes([_norm_legajo(row["legajo"]) for row in people])
+    raw = await _rrhh_oracle_presence_range([_norm_legajo(row["legajo"]) for row in people], start, end)
+    now_local = datetime.now()
+    consultado_en = datetime.now().astimezone().isoformat(timespec="seconds")
+    scoped_legajos = {_norm_legajo(person["legajo"]) for person in people}
+    by_legajo: dict[str, list[dict[str, Any]]] = {}
+    for item in raw:
+        legajo = _norm_legajo(item.get("LEGAJO_NORM"))
+        if legajo in scoped_legajos:
+            by_legajo.setdefault(legajo, []).append(item)
+    # Oracle/SAP define el universo del intervalo. Las filas de margen solo se
+    # conservan si su fichada o su ingreso teórico realmente cae en la ventana;
+    # nunca deben generar un turno futuro o una ausencia por sí solas.
+    eligible_by_legajo: dict[str, list[dict[str, Any]]] = {}
+    sap_legajos: set[str] = set()
+    with_schedule: set[str] = set()
+    outside_schedule: set[str] = set()
+    start_day, end_day = start.strftime("%Y%m%d"), end.strftime("%Y%m%d")
+    for legajo, records in by_legajo.items():
+        eligible = []
+        for record in records:
+            entry, exit_time = _rrhh_presence_interval(record)
+            overlaps = (bool(entry and start <= entry <= end)
+                        or bool(entry and entry <= end and (exit_time is None or exit_time >= start))
+                        or bool(exit_time and start <= exit_time <= end))
+            theoretical = _oracle_theoretical_start(record)
+            raw_date = _norm(record.get("FECHA"))
+            belongs_to_period = bool(re.fullmatch(r"\d{8}", raw_date) and start_day <= raw_date <= end_day)
+            theoretical_dt = None
+            if theoretical and re.fullmatch(r"\d{8}", raw_date):
+                try:
+                    theoretical_dt = datetime.combine(
+                        date.fromisoformat(f"{raw_date[:4]}-{raw_date[4:6]}-{raw_date[6:8]}"),
+                        time.fromisoformat(theoretical[:8]),
+                    )
+                except ValueError:
+                    pass
+            theoretical_in_range = theoretical_dt is not None and start <= theoretical_dt <= end
+            if belongs_to_period or overlaps:
+                sap_legajos.add(legajo)
+                if theoretical_dt is not None:
+                    with_schedule.add(legajo)
+                    if belongs_to_period and not theoretical_in_range:
+                        outside_schedule.add(legajo)
+            if overlaps or theoretical_in_range:
+                eligible.append(record)
+        if eligible:
+            eligible_by_legajo[legajo] = eligible
+    people = [person for person in people if _norm_legajo(person.get("legajo")) in eligible_by_legajo]
+    def _clock_minutes(value: str) -> int | None:
+        match = re.match(r"^(\d{1,2}):(\d{2})", str(value or "").strip())
+        if not match:
+            return None
+        hour, minute = int(match.group(1)), int(match.group(2))
+        return hour * 60 + minute if 0 <= hour <= 23 and 0 <= minute <= 59 else None
+    schedule_from, schedule_to = _clock_minutes(ingreso_teorico_desde), _clock_minutes(ingreso_teorico_hasta)
+    if (ingreso_teorico_desde and schedule_from is None) or (ingreso_teorico_hasta and schedule_to is None):
+        raise HTTPException(status_code=400, detail="El rango horario teórico no es válido. Use HH:MM.")
+    if schedule_from is not None and schedule_to is not None and schedule_to < schedule_from:
+        raise HTTPException(status_code=400, detail="La hora teórica hasta debe ser posterior o igual a desde.")
+    if schedule_from is not None or schedule_to is not None:
+        filtered_people = []
+        for person in people:
+            legajo_key = _norm_legajo(person["legajo"])
+            records = eligible_by_legajo.get(legajo_key, [])
+            matches = []
+            for record in records:
+                schedule = _oracle_activity_schedule(record)
+                value = _clock_minutes(schedule.get("inicio") or "")
+                if value is not None and (schedule_from is None or value >= schedule_from) and (schedule_to is None or value <= schedule_to):
+                    matches.append(record)
+            if matches:
+                filtered_people.append(person)
+                eligible_by_legajo[legajo_key] = matches
+        people = filtered_people
+    rows = []
+    presentes_ahora: list[dict[str, Any]] = []
+    indicadores = {"presentes": 0, "presentes_convocados": 0, "home_office": 0, "presentes_con_retraso": 0, "fuera_de_horario": 0, "sin_presencia_detectada": 0, "turnos_no_iniciados": 0, "ausencias_programadas": 0}
+    for person_row in people:
+        records = eligible_by_legajo.get(_norm_legajo(person_row["legajo"]), [])
+        present = []
+        for record in records:
+            entry, exit_time = _rrhh_presence_interval(record)
+            # Una fichada de ingreso dentro del rango alcanza para considerar
+            # al legajo presente, aun cuando la salida venga vacía o con una
+            # fecha inconsistente en Oracle.
+            overlaps = (
+                bool(entry and start <= entry <= end)
+                or bool(entry and entry <= end and (exit_time is None or exit_time >= start))
+                or bool(exit_time and start <= exit_time <= end)
+            )
+            if overlaps:
+                present.append((entry, exit_time, record))
+        if present:
+            indicadores["presentes"] += 1
+            indicadores["presentes_convocados"] += 1
+            if any(_presence_hours(item.get("TARDANZAS")) > 0.5 for _, _, item in present):
+                indicadores["presentes_con_retraso"] += 1
+            if _rrhh_has_out_of_schedule_entry(records):
+                indicadores["fuera_de_horario"] += 1
+            # "Presentes al corte" representa personas presentes en este momento,
+            # no fichadas cerradas de una consulta histórica. Una salida pasada
+            # nunca debe seguir apareciendo como presente ahora.
+            active = next(((entry, exit_time, item) for entry, exit_time, item in present
+                           if entry and entry <= now_local and (exit_time is None or exit_time >= now_local)), None)
+            selected = active or max(present, key=lambda item: item[0] or datetime.min)
+            if selected:
+                entry, exit_time, item = selected
+                presentes_ahora.append({**person_row,
+                    "estado": "PRESENTE AHORA" if active else "PRESENTE EN INTERVALO",
+                    "entrada_real": entry.strftime("%Y-%m-%d %H:%M") if entry else "",
+                    "salida_real": exit_time.strftime("%Y-%m-%d %H:%M") if exit_time else "",
+                    "plan_horario": _norm(item.get("PLAN_HORARIO")),
+                    "ingreso_teorico": _oracle_theoretical_start(item) or "No informado en Oracle"})
+            continue
+        reason = next((_norm(item.get("DESCRIPCION_AUS")) for item in records if _norm(item.get("DESCRIPCION_AUS"))), "")
+        codigo = next((_norm(item.get("CLASE_AUSENTISMO")) for item in records if _norm(item.get("CLASE_AUSENTISMO"))), "")
+        codigo_norm = _norm_codigo(codigo)
+        if codigo_norm == HOME_OFFICE_CODE:
+            indicadores["home_office"] += 1
+            indicadores["presentes_convocados"] += 1
+            # Home Office no tiene fichada física, pero debe quedar visible
+            # en la grilla para explicar por qué no aparece como presente.
+            reason = reason or "Home Office"
+        if codigo_norm in PROGRAMMED_ABSENCE_CODES:
+            indicadores["ausencias_programadas"] += 1
+            continue
+        kind = _presence_reason_kind(reason)
+        timed = [(entry, exit_time) for entry, exit_time in (_rrhh_presence_interval(item) for item in records) if entry or exit_time]
+        last_entry = max((entry for entry, _ in timed if entry), default=None)
+        last_exit = max((exit_time for _, exit_time in timed if exit_time), default=None)
+        schedule = _rrhh_planned_schedule(records, end)
+        if re.search(r"\bLIBR\b", _norm(schedule["plan_horario"]).upper()):
+            continue
+        future_shift = schedule["turno_no_iniciado"]
+        if future_shift:
+            indicadores["turnos_no_iniciados"] += 1
+        else:
+            indicadores["sin_presencia_detectada"] += 1
+        status = "TURNO AÚN NO INICIADO" if future_shift else ("ERROR: SIN REGISTRO" if not records else ("AUSENCIA INFORMADA" if reason else "NO PRESENTE"))
+        comment = (f"Inicio planificado: {schedule['inicio_planificado'].strftime('%Y-%m-%d %H:%M')}" if future_shift else "")
+        fecha_gestion = (schedule["inicio_planificado"] or end).date().isoformat()
+        turno_gestion = _rrhh_turno_for_schedule(schedule["inicio_planificado"])
+        manual_code = manual_codes.get(_norm_legajo(person_row["legajo"]), "")
+        theoretical_start = next((_oracle_theoretical_start(item) for item in records if _oracle_theoretical_start(item)), "")
+        rows.append({**person_row, "fecha_gestion": fecha_gestion, "turno_gestion": turno_gestion, "codigo": codigo, "codigo_personal": manual_code, "semaforo": _ausentismo_semaforo(manual_code), "estado": status, "comentario": comment, "plan_horario": schedule["plan_horario"], "ingreso_teorico": theoretical_start[:5] if theoretical_start else "No informado en Oracle",
+                     "inicio_planificado": schedule["inicio_planificado"].strftime("%Y-%m-%d %H:%M") if schedule["inicio_planificado"] else "",
+                     "tipo_ausencia": "turno_no_iniciado" if future_shift else (kind or "sin_presencia"), "motivo": reason,
+                     "ultima_entrada": last_entry.strftime("%Y-%m-%d %H:%M") if last_entry else "",
+                     "ultima_salida": last_exit.strftime("%Y-%m-%d %H:%M") if last_exit else ""})
+    managed = await _rrhh_ausencias_gestion_map([(row["legajo"], row["fecha_gestion"], row["turno_gestion"]) for row in rows])
+    for row in rows:
+        row["gestion"] = managed.get((row["legajo"], row["fecha_gestion"], row["turno_gestion"]), {"estado": "PENDIENTE", "tipo_ausencia": "", "motivo": "", "fecha_retorno": None, "proxima_citacion": None, "observacion": "", "es_prolongada": 0, "version": 0})
+    indicadores["pct_sin_presencia_sobre_presentes"] = round(indicadores["sin_presencia_detectada"] * 100 / indicadores["presentes"], 1) if indicadores["presentes"] else 0
+    return {
+        "desde": start.isoformat(timespec="minutes"),
+        "hasta": end.isoformat(timespec="minutes"),
+        "consultado_en": consultado_en,
+        "puede_gestionar_ausencias": auth.get("role") in FULL_ACCESS_ROLES,
+        "universo": len(people),
+        "alcance_sap": {
+            "legajos": len(sap_legajos),
+            "fuera_de_rango": len(outside_schedule.difference(eligible_by_legajo)),
+            "sin_horario_teorico": len(sap_legajos - with_schedule),
+        },
+        "indicadores": indicadores,
+        "presentes_ahora": presentes_ahora,
+        "rows": rows,
+    }
+
+
+@control_presencia_router.get("/jornadas-extensas")
+async def get_jornadas_extensas(request: Request, fecha_desde: str, fecha_hasta: str, sector: str = "ALL", cargo: str = "ALL", grupo: str = "ALL", persona: str = ""):
+    try:
+        start, end = datetime.combine(date.fromisoformat(fecha_desde), time.min), datetime.combine(date.fromisoformat(fecha_hasta), time.max)
+        if end < start:
+            raise ValueError()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Indique un rango de fechas válido.")
+    auth = await _require_auth(request)
+    people = await _rrhh_oracle_legajero_scope(request, auth, sector, cargo, grupo, persona)
+    people_by_legajo = {_norm_legajo(item["legajo"]): item for item in people}
+    raw = await _rrhh_oracle_presence_range(list(people_by_legajo), start, end)
+    consultado_en = datetime.now().astimezone().isoformat(timespec="seconds")
+    rows = []
+    for item in raw:
+        raw_date = _norm(item.get("FECHA"))
+        if not re.fullmatch(r"\d{8}", raw_date):
+            continue
+        item_date = date(int(raw_date[:4]), int(raw_date[4:6]), int(raw_date[6:8]))
+        hours = _presence_hours(item.get("HS_TRABAJADAS"))
+        legajo = _norm_legajo(item.get("LEGAJO_NORM"))
+        if start.date() <= item_date <= end.date() and hours > 15 and legajo in people_by_legajo:
+            entry, exit_time = _rrhh_presence_interval(item)
+            rows.append({**people_by_legajo[legajo], "fecha": item_date.isoformat(), "hs_trabajadas": round(hours, 2),
+                         "entrada": entry.strftime("%Y-%m-%d %H:%M") if entry else "", "salida": exit_time.strftime("%Y-%m-%d %H:%M") if exit_time else ""})
+    rows.sort(key=lambda item: (-item["hs_trabajadas"], item["fecha"], item["nombre"].casefold()))
+    comments = await _jornadas_comentarios_map([(row["legajo"], row["fecha"]) for row in rows])
+    for row in rows:
+        row["comentario_gestion"] = comments.get((row["legajo"], row["fecha"]), {"comentario": "", "version": 0})
+    return {"fecha_desde": fecha_desde, "fecha_hasta": fecha_hasta, "consultado_en": consultado_en, "umbral_horas": 15, "universo": len(people), "rows": rows}
 
 
 async def _query_rows(sql: str, params: tuple[Any, ...]) -> list[dict[str, Any]]:

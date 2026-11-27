@@ -71,6 +71,7 @@
     $('funciones-trigger').textContent = label;
   }
   function rowStageVisible(row){
+    if(state.view==='pre' && row.ruta_directa_gerencia) return false;
     const stateOk = viewStates[state.view]?.has(row.estado) || false;
     const selectedState = $('estado-filter').value;
     if(!stateOk) return false;
@@ -121,7 +122,7 @@
     const rows = visibleRows();
     const displayedRows = rows.slice(0, DISPLAY_LIMIT);
     const overflow = rows.length > DISPLAY_LIMIT
-      ? `<tr class="table-note"><td colspan="14">Se muestran ${DISPLAY_LIMIT} de ${rows.length} registros. Acote sector, funcion o fechas para trabajar con mayor fluidez.</td></tr>`
+      ? `<tr class="table-note"><td colspan="15">Se muestran ${DISPLAY_LIMIT} de ${rows.length} registros. Acote sector, funcion o fechas para trabajar con mayor fluidez.</td></tr>`
       : '';
     $('table-title').textContent = viewTitles[state.view];
     const totalHours=rows.reduce((sum,row)=>sum+Number(row.horas_extras_detectadas||0),0);
@@ -130,25 +131,27 @@
       const key = `${row.legajo}|${row.fecha}`;
       const draft = draftFor(row);
       const autoApproved = row.estado==='aprobada_automatica';
+      const earlyEntry = Number(row.minutos_demora_ingreso)<-60;
       const approvalLocked = autoApproved && state.view!=='ajustes';
       const selectable = !approvalLocked && (state.view!=='gerencia'||row.estado==='pre_autorizada');
       return `<tr data-key="${esc(key)}" class="${row.sensible?'sensitive':''}">
         <td data-label="Seleccionar"><input class="row-check" data-check="${esc(key)}" type="checkbox" ${selectable?'':'disabled'} ${state.selected.has(key)?'checked':''}></td>
         <td data-label="Fecha" class="date-cell"><strong class="mono">${esc(row.fecha)}</strong><small>${esc(row.dia_semana||'')}</small></td>
-        <td data-label="Empleado" class="employee-cell"><button class="link-row" data-detail="${esc(key)}" type="button">${esc(row.empleado)}</button><small>Legajo ${esc(row.legajo)}</small></td>
+        <td data-label="Legajo" class="mono">${esc(row.legajo)}</td>
+        <td data-label="Empleado" class="employee-cell"><button class="link-row" data-detail="${esc(key)}" type="button">${esc(row.empleado)}</button></td>
         <td data-label="Sector / funcion" class="sector-cell"><strong>${esc(row.sector)}</strong><small>${esc(row.funcion)}</small></td>
         <td data-label="Plan horario" class="mono">${esc(row.ph||'-')}</td>
         <td data-label="Entrada teórica" class="mono">${esc(row.inicio_teorico||'-')}</td>
         <td data-label="Salida teórica" class="mono">${esc(row.fin_teorico||'-')}</td>
-        <td data-label="Entrada real" class="mono">${esc(row.inicio_real||'-')}</td>
+        <td data-label="Entrada real" class="mono entry-cell"><span>${esc(row.inicio_real||'-')}</span>${row.jornada_incompleta?'<small class="schedule-alert danger">Jornada incompleta</small>':earlyEntry?`<small class="schedule-alert warning">${Math.abs(Math.round(row.minutos_demora_ingreso))} min antes</small>`:''}</td>
         <td data-label="Salida real" class="mono">${esc(row.fin_real||'-')}</td>
         <td data-label="Horas extra" class="mono hours-cell">${hours(row.horas_extras_detectadas)}</td>
         <td data-label="Cantidad / preautorizadas" class="quantity-cell">${state.view==='pre'&&!autoApproved?`<input class="row-quantity mono" data-edit="quantity" data-row="${esc(key)}" aria-label="Cantidad a autorizar para ${esc(row.empleado)} (HH:MM)" value="${esc(draft.quantity)}" placeholder="HH:MM"><small class="partial-label">${Number(draft.quantity.split(':')[0])*60+Number(draft.quantity.split(':')[1]) < Math.round(row.horas_extras_detectadas*60)?'Parcial':''}</small>`:state.view==='gerencia'&&!autoApproved?`<input class="row-quantity mono" data-edit="manager-quantity" data-row="${esc(key)}" aria-label="Cantidad a aprobar para ${esc(row.empleado)} (HH:MM)" value="${esc(draft.managerQuantity)}" placeholder="HH:MM"><small class="partial-label">${minutesFromHours(draft.managerQuantity)<Math.round(Number(row.horas_preautorizadas ?? row.horas_autorizadas ?? 0)*60)?'Parcial':''}</small>`:state.view==='ajustes'?`<input class="row-quantity mono" data-edit="adjustment-quantity" data-row="${esc(key)}" aria-label="Horas autorizadas para ${esc(row.empleado)} (HH:MM)" value="${esc(draft.adjustmentQuantity)}" placeholder="HH:MM">`:`<span class="mono">${autoApproved?hours(row.horas_extras_detectadas):hours(row.horas_preautorizadas ?? row.horas_autorizadas)}</span>`}<small class="row-error" role="status">${state.view==='gerencia'?esc(rowErrors.get(key)||''):''}</small></td>
         <td data-label="Justificacion" class="justification-cell">${state.view==='pre'&&!autoApproved?`<textarea data-edit="justificacion" data-row="${esc(key)}" maxlength="800" rows="2" aria-label="Justificacion para ${esc(row.empleado)}">${esc(draft.justificacion)}</textarea>`:state.view==='ajustes'?`<textarea data-edit="adjustment-reason" data-row="${esc(key)}" maxlength="800" rows="2" aria-label="Motivo del ajuste para ${esc(row.empleado)}">${esc(draft.adjustmentReason)}</textarea>`:autoApproved?'No requiere autorizacion':esc(row.justificacion || 'Sin justificacion registrada')}<small class="row-error" role="status">${state.view==='gerencia'?'':esc(rowErrors.get(key)||'')}</small></td>
-        <td data-label="Estado"><span class="state ${stateTone(row.estado)}">${esc(labels[row.estado]||row.estado)}</span>${row.horas_autorizadas && row.horas_autorizadas < row.horas_extras_detectadas ? `<div class="mono">${hours(row.horas_autorizadas)} hs aut.</div>` : ''}</td>
+        <td data-label="Estado"><span class="state ${stateTone(row.estado)}">${row.ruta_directa_gerencia?'Lista para Gerencia':esc(labels[row.estado]||row.estado)}</span>${row.ruta_directa_gerencia?'<div class="route-note">Fuera de convenio · Jefatura omitida</div>':''}${row.horas_autorizadas && row.horas_autorizadas < row.horas_extras_detectadas ? `<div class="mono">${hours(row.horas_autorizadas)} hs aut.</div>` : ''}</td>
         <td data-label="SAP">${row.cargado_sap?'<span class="sap">Si</span>':'-'}</td>
       </tr>`;
-    }).join('') + overflow || '<tr class="empty-row"><td colspan="14">No hay registros para esta vista o filtros.</td></tr>';
+    }).join('') + overflow || '<tr class="empty-row"><td colspan="15">No hay registros para esta vista o filtros.</td></tr>';
     document.querySelector('[data-bulk="aprobada_gerente"]').hidden = state.view!=='gerencia';
     document.querySelector('[data-bulk="cargada_sap"]').hidden = state.view!=='ajustes';
     renderPendingBadges();
@@ -215,7 +218,7 @@
     if($('fecha-desde').value>$('fecha-hasta').value) throw new Error('Revise el rango de fechas.');
     const p = new URLSearchParams({desde:$('fecha-desde').value,hasta:$('fecha-hasta').value});
     if($('sector-filter').value) p.set('sector',$('sector-filter').value);
-    if($('legajo-filter').value.trim()) p.set('legajo',$('legajo-filter').value.trim());
+    if($('persona-filter').value.trim()) p.set('persona',$('persona-filter').value.trim());
     const funcs = selectedFunctions();
     const all = sectorFunctions();
     if(funcs.length && funcs.length !== all.length) funcs.forEach(f=>p.append('funcion',f));

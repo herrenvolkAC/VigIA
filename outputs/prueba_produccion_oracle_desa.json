@@ -1,0 +1,26 @@
+[
+  {
+    "operacion": "CLARK_SPC",
+    "desde": "2026-09-01",
+    "hasta": "2026-09-30",
+    "seconds": 41.17,
+    "rows": 611,
+    "LB_cantidad": 2042.0,
+    "LB_etapas": 2055,
+    "LB_dias": 30,
+    "unidad": "unidades registradas",
+    "repeat_cache_hit": true
+  },
+  {
+    "operacion": "PICKING",
+    "desde": "2026-09-01",
+    "hasta": "2026-09-30",
+    "seconds": 48.758,
+    "rows": 921,
+    "LB_cantidad": 0.0,
+    "LB_etapas": 5,
+    "LB_dias": 5,
+    "unidad": "bultos",
+    "repeat_cache_hit": true
+  }
+]

@@ -26,6 +26,12 @@ async def client(tmp_path, monkeypatch):
         return True
     monkeypatch.setattr(p, "current_auth", auth)
     monkeypatch.setattr(p, "user_has_module_access", access)
+    async def users():
+        return [{"username": "ana", "nombre": "Ana", "active": 1},
+                {"username": "bruno", "nombre": "Bruno", "active": 1},
+                {"username": "carla", "nombre": "Carla", "active": 1},
+                {"username": "inactivo", "nombre": "Inactivo", "active": 0}]
+    monkeypatch.setattr(p, "project_users", users)
     await p.init_proyectos_db()
     app = FastAPI()
     app.include_router(p.router)
@@ -185,6 +191,7 @@ async def test_migration_keeps_existing_data(tmp_path,monkeypatch):
     assert len(data)==1 and data[0]["nombre"]=="Existente"
     assert data[0]["version"]==1 and data[0]["inicio_real"] is None
     assert data[0]["inicio_real_manual"]==0
+    assert data[0]["planner_url"]==""
 
 
 @pytest.mark.anyio
@@ -240,6 +247,41 @@ async def test_project_owner_inherited_without_overwriting_task_assignments(clie
     assert tasks[leaf]["proyecto_id"]==other
     assert tasks[leaf]["responsable_proyecto"]=="Diego"
     assert tasks[leaf]["responsable_tarea"]=="Carla"
+
+
+@pytest.mark.anyio
+async def test_planner_link_saved_preserved_inherited_and_validated(client):
+    c=client
+    link="https://planner.cloud.microsoft/ui/web/premiumplan/e94d40bc-6fc8-4fba-b41b-3d8ba3026956?taskId=48f60c26-0d3d-4061-8c0f-adf7c313b3c0"
+    root=await create(c,"Con vínculo",planner_url="  "+link+"  ")
+    leaf=await create(c,"Trabajo",root)
+    tasks={t["id"]:t for t in (await c.get("/api/proyectos")).json()["tareas"]}
+    assert tasks[root]["planner_url"]==link
+    assert tasks[root]["planner_target"]["plan_id"]=="e94d40bc-6fc8-4fba-b41b-3d8ba3026956"
+    assert tasks[root]["planner_target"]["task_id"]=="48f60c26-0d3d-4061-8c0f-adf7c313b3c0"
+    assert tasks[leaf]["planner_url"]==""
+    assert tasks[leaf]["planner_url_proyecto"]==link
+    assert tasks[leaf]["planner_target"]["task_id"] is None  # Abrir el proyecto no vincula la subtarea al mismo destino.
+    # Un cliente previo que no envía el campo no debe borrarlo.
+    assert (await update(c,root,nombre="Nombre nuevo")).status_code==200
+    tasks={t["id"]:t for t in (await c.get("/api/proyectos")).json()["tareas"]}
+    assert tasks[root]["planner_url"]==link
+    for value in ["javascript:alert(1)","http://planner.cloud.microsoft/plan", "https://planner.cloud.microsoft.evil.test/", "https://user:secret@planner.cloud.microsoft/", "https://@planner.cloud.microsoft/", "https://planner.cloud.microsoft:8888/", "https://planner.cloud.microsoft/\nmalformed", "https://planner.cloud.microsoft\\evil.test/"]:
+        assert (await update(c,root,planner_url=value)).status_code==422,value
+    assert (await update(c,root,planner_url="")).status_code==200
+    tasks={t["id"]:t for t in (await c.get("/api/proyectos")).json()["tareas"]}
+    assert tasks[leaf]["planner_url_proyecto"]==""
+    history=(await c.get(f"/api/proyectos/{root}/detalle")).json()["historial"]
+    assert any(link in h["despues"] for h in history)
+
+
+@pytest.mark.parametrize("task_id",["48F60C26-0D3D-4061-8C0F-ADF7C313B3C0","F1C855E2-FAEF-4CD5-8CAD-87F7B5C9F614"])
+def test_planner_shared_task_links_identify_same_plan_and_distinct_tasks(task_id):
+    url=f"https://planner.cloud.microsoft/ui/web/v1/premiumplan/e94d40bc-6fc8-4fba-b41b-3d8ba3026956/org/7d59caab-b4fb-435c-92bc-4e3a3c8618fd/task/{task_id}?tid=bac8253f-d16b-4add-ab33-f62a43fde7f7"
+    target=p.planner_target(url)
+    assert target=={"plan_id":"e94d40bc-6fc8-4fba-b41b-3d8ba3026956","task_id":task_id.lower(),"tenant_id":"bac8253f-d16b-4add-ab33-f62a43fde7f7"}
+    assert p.planner_target(url.split('/task/')[0])["task_id"] is None
+
 
 
 @pytest.mark.anyio
@@ -382,3 +424,236 @@ async def test_real_app_page_and_api_gate(client, monkeypatch):
         monkeypatch.setattr(main,"user_has_module_access",allowed)
         assert (await c.get("/proyectos")).status_code == 200
         assert (await c.get("/api/proyectos")).status_code == 200
+
+@pytest.mark.anyio
+async def test_team_summary_filters_period_and_roles(client):
+    root = await create(client, 'Proyecto resumen', responsable='Adrián')
+    leaf = await create(client, 'Validaciones', root, responsable='RRHH', avance=40)
+    other = await create(client, 'Proyecto excluido', responsable='Otra persona')
+    async with p.connection() as db:
+        await db.execute("UPDATE historial SET created_at='2026-11-15 02:59:59'")
+        await db.execute("INSERT INTO comentarios(tarea_id,texto,usuario,created_at) VALUES(?,?,?,?)", (leaf,'Esperamos validación','Ana','2026-11-16 02:59:59'))
+        await db.execute("INSERT INTO comentarios(tarea_id,texto,usuario,created_at) VALUES(?,?,?,?)", (leaf,'Fuera de período','Ana','2026-11-16 03:00:00'))
+        await db.commit()
+    body = dict(tareas=[root],desde='2026-11-15',hasta='2026-11-15',agrupar='proyecto')
+    r = await client.post('/api/proyectos/resumen',json=body)
+    assert r.status_code == 200, r.text
+    text = r.json()['texto']
+    assert 'Adrián' in text and 'Ahora:' in text
+    assert 'Esperamos validación' in text
+    assert 'Fuera de período' not in text and 'Proyecto excluido' not in text
+    assert '15/11 a las 23:59' in text
+    assert 'comentó el' in text
+    body.update(tareas=[root,leaf],agrupar='tarea')
+    r = await client.post('/api/proyectos/resumen',json=body)
+    assert r.json()['registros'] == 1
+    assert 'RRHH' in r.json()['texto'] and 'Ahora:' in r.json()['texto']
+    assert (await client.post('/api/proyectos/resumen',json={**body,'tareas':[]})).json()['registros'] == 0
+    assert (await client.post('/api/proyectos/resumen',json={**body,'tareas':[999999]})).status_code == 409
+    assert (await client.post('/api/proyectos/resumen',json={**body,'hasta':'2026-11-14'})).status_code == 422
+
+@pytest.mark.anyio
+async def test_project_collaborators_rollup_history_and_old_client(client):
+    root = await create(client, 'Equipo compartido', responsable_usuario='ana', corresponsables=['bruno','bruno'])
+    child = await create(client, 'Trabajo puntual', root, responsable='Carla')
+    grandchild = await create(client, 'Trabajo detallado', child, responsable='Carla')
+    tasks = {t['id']:t for t in (await client.get('/api/proyectos')).json()['tareas']}
+    assert tasks[root]['responsable'] == 'Ana'
+    assert tasks[root]['responsable_usuario'] == 'ana'
+    assert tasks[root]['corresponsables'] == [{'username':'bruno','nombre':'Bruno'}]
+    assert tasks[grandchild]['responsables_proyecto'] == tasks[root]['responsables_proyecto']
+    assert tasks[grandchild]['responsable_tarea'] == 'Carla'
+    assert len(tasks) == 3
+    assert (await update(client,root,descripcion='Cambio desde cliente antiguo')).status_code == 200
+    task = next(t for t in (await client.get('/api/proyectos')).json()['tareas'] if t['id']==root)
+    assert task['responsable_usuario'] == 'ana' and len(task['corresponsables']) == 1
+    assert (await update(client,root,corresponsables=['carla'])).status_code == 200
+    history = (await client.get(f'/api/proyectos/{root}/detalle')).json()['historial']
+    import json
+    latest = next(h for h in history if h['tarea_id']==root)
+    assert json.loads(latest['antes'])['corresponsables'][0]['username'] == 'bruno'
+    assert json.loads(latest['despues'])['corresponsables'][0]['username'] == 'carla'
+    assert (await update(client,root,corresponsables=[])).status_code == 200
+    assert next(t for t in (await client.get('/api/proyectos')).json()['tareas'] if t['id']==root)['corresponsables'] == []
+
+
+@pytest.mark.anyio
+async def test_project_collaborators_validation_and_conflict(client):
+    root = await create(client,'Proyecto', responsable_usuario='ana')
+    for users in [['desconocido'],['inactivo'],['ana']]:
+        assert (await update(client,root,corresponsables=users)).status_code == 422
+    child = await create(client,'Hija',root)
+    assert (await update(client,child,corresponsables=['bruno'])).status_code == 422
+    stale = next(t for t in (await client.get('/api/proyectos')).json()['tareas'] if t['id']==root)['version']
+    assert (await update(client,root,corresponsables=['bruno'])).status_code == 200
+    assert (await update(client,root,version=stale,corresponsables=['carla'])).status_code == 409
+    assert (await update(client,root,parent_id=child)).status_code == 400
+    data = (await client.get('/api/proyectos/usuarios')).json()['usuarios']
+    assert {u['username'] for u in data} == {'ana','bruno','carla'}
+
+
+@pytest.mark.anyio
+async def test_shared_summary_and_idempotent_migration(client):
+    root = await create(client,'Compartido',responsable_usuario='ana',corresponsables=['bruno'])
+    today = (await client.get('/api/proyectos')).json()['hoy']
+    r = await client.post('/api/proyectos/resumen',json=dict(tareas=[root],desde=today,hasta=today))
+    assert r.status_code == 200
+    assert 'Ana y Bruno' in r.json()['texto']
+    assert r.json()['registros'] == 1
+    await p.init_proyectos_db()
+    await p.init_proyectos_db()
+    task = next(t for t in (await client.get('/api/proyectos')).json()['tareas'] if t['id']==root)
+    assert len(task['corresponsables']) == 1
+    assert (await update(client,root,responsable='Nombre histórico')).status_code == 200
+    task = next(t for t in (await client.get('/api/proyectos')).json()['tareas'] if t['id']==root)
+    assert task['responsable_usuario'] is None and task['responsable']=='Nombre histórico'
+
+@pytest.mark.anyio
+async def test_brief_summary_omits_imports_old_closures_and_far_milestones(client):
+    from datetime import datetime, timedelta
+    today = datetime.now(p.ARG_TZ).date()
+    root = await create(client,'Activo',inicio=today.isoformat(),fin=(today+timedelta(days=10)).isoformat(),avance=30)
+    archived = await create(client,'Histórico cerrado',avance=100)
+    future = await create(client,'Lejano',inicio=today.isoformat(),fin=(today+timedelta(days=500)).isoformat(),avance=20)
+    await client.post(f'/api/proyectos/{root}/comentarios',json={'texto':'Esperamos validación operativa'})
+    await client.post(f'/api/proyectos/{root}/comentarios',json={'texto':'Importación inicial desde Planner (16/11/2026). Campos técnicos y observaciones antiguas.'})
+    body=dict(tareas=[root,archived,future],desde=today.isoformat(),hasta=today.isoformat())
+    response=await client.post('/api/proyectos/resumen',json=body)
+    assert response.status_code==200
+    text=response.json()['texto']
+    assert 'Esperamos validación operativa' in text
+    assert 'Importación inicial' not in text and 'Campos técnicos' not in text
+    assert 'Histórico cerrado' not in text
+    assert '«Activo» de «Activo»' not in text
+    assert 'Lejano' not in text.split('Lo próximo · 7 días')[1].split('Actividad del período')[0]
+    assert len(text)<1000
+    assert (await update(client,root,avance=100)).status_code==200
+    text=(await client.post('/api/proyectos/resumen',json=body)).json()['texto']
+    assert 'cierre del proyecto' in text
+    assert 'Histórico cerrado' not in text
+
+
+@pytest.mark.anyio
+async def test_summary_rich_text_escapes_user_content_and_matches_plain(client):
+    from datetime import datetime
+    from html.parser import HTMLParser
+    today=datetime.now(p.ARG_TZ).date().isoformat()
+    root=await create(client,'Proyecto <b>especial</b> & pruebas',responsable='Ana <img src=x onerror=alert(1)>',avance=30)
+    await client.post(f'/api/proyectos/{root}/comentarios',json={'texto':'Pendiente <script>alert(1)</script> & validación.'})
+    response=await client.post('/api/proyectos/resumen',json=dict(tareas=[root],desde=today,hasta=today))
+    assert response.status_code==200
+    data=response.json()
+    assert '<strong>' in data['html'] and '<u>' in data['html'] and '<em>' in data['html']
+    assert '<img' not in data['html'] and '<script' not in data['html']
+    assert '&lt;script&gt;' in data['html'] and '&amp;' in data['html']
+    class Reader(HTMLParser):
+        def __init__(self):super().__init__();self.parts=[]
+        def handle_data(self,text):self.parts.append(text)
+        def handle_endtag(self,tag):
+            if tag=='p':self.parts.append('\n\n')
+    reader=Reader();reader.feed(data['html'])
+    assert ''.join(reader.parts).strip()==data['texto']
+    assert '.”.' not in data['texto']
+
+@pytest.mark.anyio
+async def test_summary_project_names_and_comment_author(client):
+    root=await create(client,'Horas Extras',avance=40)
+    today=(await client.get('/api/proyectos')).json()['hoy']
+    body=dict(tareas=[root],desde=today,hasta=today)
+    await client.post(f'/api/proyectos/{root}/comentarios',json={'texto':'Falta validar las pruebas.'},headers={'x-test-user':'bruno'})
+    result=(await client.post('/api/proyectos/resumen',json=body)).json()
+    assert '«' not in result['texto'] and '»' not in result['texto']
+    assert '<strong>Horas Extras</strong>' in result['html']
+    assert 'Sobre Horas Extras, Bruno comentó el' in result['texto']
+    assert ' a las ' in result['texto']
+    assert '<strong>Bruno</strong> comentó el' in result['html']
+    assert '· bruno)' not in result['texto']
+    await client.post(f'/api/proyectos/{root}/comentarios',json={'texto':'Nueva revisión'},headers={'x-test-user':'cuenta_historica'})
+    result=(await client.post('/api/proyectos/resumen',json=body)).json()
+    assert 'cuenta_historica comentó el' in result['texto']
+
+@pytest.mark.anyio
+async def test_summary_three_blocks_near_dates_and_real_progress(client):
+    from datetime import datetime, timedelta
+    today = datetime.now(p.ARG_TZ).date()
+    day = lambda n: (today + timedelta(days=n)).isoformat()
+    root = await create(client, 'Seguimiento')
+    current = await create(client, 'Validar IT', root, inicio=day(-2), fin=day(3), avance=20)
+    near = await create(client, 'Implementar', root, inicio=day(4), fin=day(6))
+    far = await create(client, 'Etapa lejana', root, inicio=day(30), fin=day(40))
+    imported = await create(client, 'Cierre cargado', root, avance=100)
+    await update(client, current, avance=45)
+    result = (await client.post('/api/proyectos/resumen', json=dict(tareas=[root], desde=day(-6), hasta=day(0)))).json()
+    text = result['texto']
+    assert 'Ahora: Seguimiento: Validar IT (45 %)' in text
+    upcoming = text.split('Lo próximo · 7 días:')[1].split('Últimos 7 días:')[0]
+    assert 'Implementar' in upcoming and 'Etapa lejana' not in upcoming
+    activity = text.split('Últimos 7 días:')[1]
+    assert '20 % a 45 %' in activity
+    assert 'Cierre cargado' not in activity and 'Etapa lejana' not in activity
+
+@pytest.mark.anyio
+async def test_delete_subtask_rollup_and_preserved_audit(client):
+    root = await create(client, 'Principal')
+    removed = await create(client, 'Quitar', root, avance=100)
+    remaining = await create(client, 'Conservar', root, avance=20)
+    await client.post(f'/api/proyectos/{removed}/comentarios', json={'texto':'Nota conservada'})
+    await client.post(f'/api/proyectos/{removed}/horas', json={'revision':0,'fecha':'2026-11-01','cantidad':2,'comentario':'Trabajo previo'})
+    tasks = (await client.get('/api/proyectos')).json()['tareas']
+    version = next(t['version'] for t in tasks if t['id']==removed)
+    response = await client.request('DELETE', f'/api/proyectos/{removed}', json={'version':version})
+    assert response.status_code == 200, response.text
+    tasks = (await client.get('/api/proyectos')).json()['tareas']
+    assert {t['id'] for t in tasks} == {root, remaining}
+    parent = next(t for t in tasks if t['id']==root)
+    assert parent['avance']==20 and parent['horas']==0 and parent['ultimo_comentario'] is None
+    detail = (await client.get(f'/api/proyectos/{root}/detalle')).json()
+    assert any(h['accion']=='eliminar' and h['tarea_id']==removed for h in detail['historial'])
+    async with p.connection() as db:
+        assert (await (await db.execute('SELECT deleted_at FROM tareas WHERE id=?',(removed,))).fetchone())[0]
+        assert (await (await db.execute('SELECT COUNT(*) FROM comentarios WHERE tarea_id=?',(removed,))).fetchone())[0]==1
+        assert (await (await db.execute('SELECT COUNT(*) FROM horas WHERE tarea_id=?',(removed,))).fetchone())[0]==1
+    assert (await client.post(f'/api/proyectos/{removed}/comentarios',json={'texto':'No modificar eliminada'})).status_code==404
+    assert (await client.post(f'/api/proyectos/{removed}/horas',json={'revision':0,'fecha':'2026-11-01','cantidad':1,'comentario':'No'})).status_code==404
+
+@pytest.mark.anyio
+async def test_delete_branch_confirmation_conflicts_and_last_child(client):
+    root = await create(client, 'Principal')
+    stage = await create(client, 'Etapa', root)
+    leaf = await create(client, 'Hoja', stage, avance=50)
+    tasks = (await client.get('/api/proyectos')).json()['tareas']
+    version = next(t['version'] for t in tasks if t['id']==stage)
+    assert (await client.request('DELETE',f'/api/proyectos/{root}',json={'version':1})).status_code==400
+    assert (await client.request('DELETE',f'/api/proyectos/{stage}',json={'version':version})).status_code==409
+    await update(client,leaf,avance=60)
+    assert (await client.request('DELETE',f'/api/proyectos/{stage}',json={'version':version,'incluir_subtareas':True})).status_code==409
+    tasks = (await client.get('/api/proyectos')).json()['tareas']
+    version = next(t['version'] for t in tasks if t['id']==stage)
+    response = await client.request('DELETE',f'/api/proyectos/{stage}',json={'version':version,'incluir_subtareas':True})
+    assert response.status_code==200 and response.json()['eliminadas']==2
+    tasks = (await client.get('/api/proyectos')).json()['tareas']
+    assert len(tasks)==1 and tasks[0]['id']==root
+    assert tasks[0]['avance']==0 and tasks[0]['estado']=='pendiente'
+    assert (await client.get(f'/api/proyectos/{leaf}/detalle')).status_code==404
+    assert (await client.request('DELETE',f'/api/proyectos/{stage}',json={'version':version,'incluir_subtareas':True})).status_code==404
+
+@pytest.mark.anyio
+async def test_summary_groups_multiple_tasks_under_one_project(client):
+    from datetime import datetime, timedelta
+    today = datetime.now(p.ARG_TZ).date()
+    day = lambda n: (today + timedelta(days=n)).isoformat()
+    root = await create(client, 'Proyecto agrupado')
+    first = await create(client, 'Primera etapa', root, inicio=day(-2), fin=day(2), avance=20)
+    second = await create(client, 'Segunda etapa', root, inicio=day(-2), fin=day(3), avance=30)
+    await update(client, first, avance=50)
+    await update(client, second, avance=60)
+    text = (await client.post('/api/proyectos/resumen', json=dict(tareas=[root], desde=day(-6), hasta=day(0)))).json()['texto']
+    now = text.split('Ahora:')[1].split('Lo próximo')[0]
+    upcoming = text.split('Lo próximo · 7 días:')[1].split('Últimos 7 días:')[0]
+    activity = text.split('Últimos 7 días:')[1]
+    for block in (now, upcoming, activity):
+        assert block.count('Proyecto agrupado') == 1
+        assert 'Primera etapa' in block and 'Segunda etapa' in block
+    await update(client, root, estado='cerrada')
+    text = (await client.post('/api/proyectos/resumen', json=dict(tareas=[root], desde=day(-6), hasta=day(0)))).json()['texto']
+    assert 'cierre de 2 tareas' in text and 'cierre de 3 tareas' not in text

@@ -49,6 +49,9 @@ class UserCreateRequest(BaseModel):
     password: str
     display_name: str | None = None
     role: str = "user"
+    legajo: str | None = None
+    copy_from: str | None = None
+    copy_role: bool = False
 
 
 class DeviceActionRequest(BaseModel):
@@ -62,6 +65,12 @@ class UserActionRequest(BaseModel):
 class UserRoleRequest(BaseModel):
     username: str
     role: str
+
+
+class UserProfileCopyRequest(BaseModel):
+    source_username: str
+    target_username: str
+    copy_role: bool = False
 
 
 class UserLegajoRequest(BaseModel):
@@ -179,6 +188,9 @@ APP_MODULES = [
     {"id": "historia_legajo", "label": "Historia del Operario", "path": "/historia-legajo.html"},
     {"id": "productividad", "label": "Productividad", "path": "/productividad.html"},
     {"id": "novedades_cd", "label": "Tablero RRHH", "path": "/novedades-cd"},
+    {"id": "nomina_agencia", "label": "Nómina de Agencia", "path": "/nomina-agencia"},
+    {"id": "nomina_agencia_edicion", "label": "Nómina de Agencia · Edición", "path": "/nomina-agencia"},
+    {"id": "control_presencia", "label": "Control de Presencia", "path": "/control-presencia"},
     {"id": "proyectos", "label": "Proyectos", "path": "/proyectos"},
     {"id": "horas_extras", "label": "Aprobacion Horas Extras", "path": "/horas-extras"},
     {"id": "gestion_operativa", "label": "Gestion Operativa", "path": "/gestion-operativa.html"},
@@ -1189,6 +1201,138 @@ async def _set_cases_access_db(
         await db.commit()
 
 
+async def _copy_user_profile(
+    *,
+    source_username: str,
+    target_username: str,
+    copy_role: bool = False,
+) -> dict[str, Any]:
+    """Reemplaza accesos y alcances del destino usando otro usuario como modelo."""
+    source = _normalize_username(source_username)
+    target = _normalize_username(target_username)
+    if not source or not target:
+        raise HTTPException(status_code=400, detail="Usuario modelo y usuario destino son requeridos.")
+    if source == target:
+        raise HTTPException(status_code=400, detail="El usuario modelo y el destino deben ser distintos.")
+
+    await ensure_auth_access_schema()
+    async with auth_db() as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT username, role, active FROM auth_users WHERE username IN (?, ?)",
+            (source, target),
+        ) as cur:
+            users = {row["username"]: dict(row) for row in await cur.fetchall()}
+        if source not in users:
+            raise HTTPException(status_code=404, detail="El usuario modelo no existe.")
+        if target not in users:
+            raise HTTPException(status_code=404, detail="El usuario destino no existe.")
+
+        source_role = users[source]["role"]
+        target_role = users[target]["role"]
+        if source_role == "admin" and not copy_role:
+            raise HTTPException(
+                status_code=400,
+                detail="El usuario modelo es admin general. Marque tambien copiar rol general para replicar su perfil.",
+            )
+        if copy_role and target_role == "admin" and source_role != "admin" and users[target]["active"]:
+            async with db.execute(
+                "SELECT COUNT(*) FROM auth_users WHERE role = 'admin' AND active = 1",
+            ) as cur:
+                active_admins = (await cur.fetchone())[0]
+            if active_admins <= 1:
+                raise HTTPException(status_code=400, detail="No se puede quitar el rol al ultimo admin activo.")
+
+        await db.execute("DELETE FROM auth_user_app_access WHERE username = ?", (target,))
+        await db.execute(
+            """
+            INSERT INTO auth_user_app_access
+                (username, module, enabled, profile, scope, sector, email, metadata_json, created_at, updated_at)
+            SELECT ?, module, enabled, profile, scope, sector, NULL, metadata_json, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+            FROM auth_user_app_access
+            WHERE username = ?
+            """,
+            (target, source),
+        )
+        await db.execute("DELETE FROM auth_user_module_scopes WHERE username = ?", (target,))
+        await db.execute(
+            """
+            INSERT INTO auth_user_module_scopes
+                (username, module, scope, sector, active, created_at, updated_at)
+            SELECT ?, module, scope, sector, active, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+            FROM auth_user_module_scopes
+            WHERE username = ? AND active = 1
+            """,
+            (target, source),
+        )
+        if copy_role:
+            await db.execute(
+                "UPDATE auth_users SET role = ?, updated_at = ? WHERE username = ?",
+                (source_role, _now(), target),
+            )
+        async with db.execute(
+            "SELECT COUNT(*), SUM(CASE WHEN enabled = 1 THEN 1 ELSE 0 END) FROM auth_user_app_access WHERE username = ?",
+            (target,),
+        ) as cur:
+            counts = await cur.fetchone()
+        await db.commit()
+
+    # Gestion de Casos conserva el correo propio del destino.
+    try:
+        async with aiosqlite.connect(CASES_DB_PATH) as cases_db:
+            cases_db.row_factory = aiosqlite.Row
+            async with cases_db.execute(
+                "SELECT perfil, sector, activo FROM ticket_usuario_perfil WHERE username = ? AND tipo_codigo = 'REPARACION_RACK'",
+                (source,),
+            ) as cur:
+                source_case = await cur.fetchone()
+            async with cases_db.execute(
+                "SELECT correo FROM ticket_usuario_perfil WHERE username = ? AND tipo_codigo = 'REPARACION_RACK'",
+                (target,),
+            ) as cur:
+                target_case = await cur.fetchone()
+            if source_case:
+                await cases_db.execute(
+                    """
+                    INSERT INTO ticket_usuario_perfil
+                        (username, tipo_codigo, perfil, sector, correo, activo, updated_at)
+                    VALUES (?, 'REPARACION_RACK', ?, ?, ?, ?, ?)
+                    ON CONFLICT(username, tipo_codigo) DO UPDATE SET
+                        perfil=excluded.perfil,
+                        sector=excluded.sector,
+                        activo=excluded.activo,
+                        updated_at=excluded.updated_at
+                    """,
+                    (
+                        target,
+                        source_case["perfil"],
+                        source_case["sector"],
+                        target_case["correo"] if target_case else None,
+                        source_case["activo"],
+                        _now(),
+                    ),
+                )
+            else:
+                await cases_db.execute(
+                    "DELETE FROM ticket_usuario_perfil WHERE username = ? AND tipo_codigo = 'REPARACION_RACK'",
+                    (target,),
+                )
+            await cases_db.commit()
+    except sqlite3.OperationalError as exc:
+        if "no such table" not in str(exc).lower():
+            raise
+
+    return {
+        "ok": True,
+        "source_username": source,
+        "target_username": target,
+        "role": source_role if copy_role else target_role,
+        "role_copied": copy_role,
+        "access_rows": int(counts[0] or 0),
+        "enabled_modules": int(counts[1] or 0),
+    }
+
+
 async def _grant_initial_module_access(
     db: aiosqlite.Connection,
     *,
@@ -1551,12 +1695,25 @@ async def mail_context(request: Request):
 @router.post("/admin/users")
 async def create_user(req: UserCreateRequest, request: Request):
     await _require_admin(request)
+    await ensure_auth_access_schema()
     username = _normalize_username(req.username)
     role = req.role if req.role in {"user", "admin", "rrhh"} else "user"
+    legajo = _clean_legajo(req.legajo or "")
+    copy_from = _normalize_username(req.copy_from or "")
     if not username or len(req.password) < 4:
         raise HTTPException(status_code=400, detail="Usuario requerido y contraseña mínima de 4 caracteres.")
     try:
         async with auth_db() as db:
+            db.row_factory = aiosqlite.Row
+            if copy_from:
+                async with db.execute("SELECT 1 FROM auth_users WHERE username = ?", (copy_from,)) as cur:
+                    if await cur.fetchone() is None:
+                        raise HTTPException(status_code=404, detail="El usuario modelo no existe.")
+            if legajo:
+                async with db.execute("SELECT username FROM auth_user_legajos WHERE legajo = ?", (legajo,)) as cur:
+                    linked = await cur.fetchone()
+                if linked:
+                    raise HTTPException(status_code=409, detail=f"El legajo ya esta vinculado a {linked['username']}.")
             await db.execute(
                 """
                 INSERT INTO auth_users (username, password_hash, display_name, role, active)
@@ -1564,10 +1721,33 @@ async def create_user(req: UserCreateRequest, request: Request):
                 """,
                 (username, _hash_password(req.password), req.display_name or username, role),
             )
+            if legajo:
+                now = _now()
+                await db.execute(
+                    "INSERT INTO auth_user_legajos (username, legajo, created_at, updated_at) VALUES (?, ?, ?, ?)",
+                    (username, legajo, now, now),
+                )
             await db.commit()
     except sqlite3.IntegrityError:
         raise HTTPException(status_code=409, detail="El usuario ya existe.")
-    return {"ok": True}
+    copied = None
+    if copy_from:
+        copied = await _copy_user_profile(
+            source_username=copy_from,
+            target_username=username,
+            copy_role=req.copy_role,
+        )
+    return {"ok": True, "copied_profile": copied}
+
+
+@router.post("/admin/users/copy-profile")
+async def copy_user_profile(req: UserProfileCopyRequest, request: Request):
+    await _require_admin(request)
+    return await _copy_user_profile(
+        source_username=req.source_username,
+        target_username=req.target_username,
+        copy_role=req.copy_role,
+    )
 
 
 @router.post("/admin/users/reset-password")

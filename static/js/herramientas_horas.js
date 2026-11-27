@@ -42,9 +42,10 @@
     $('he-funciones').querySelector('summary').textContent = `${count} funciones seleccionadas`;
   });
   $('he-sector').addEventListener('change', functions);
-  async function tab(horas) {
-    $('panel-viajes').hidden = horas; $('panel-horas').hidden = !horas;
-    for (const [id,active] of [['tab-viajes',!horas],['tab-horas',horas]]) {
+  async function tab(view) {
+    const horas = view === 'horas', hhee = view === 'hhee';
+    $('panel-viajes').hidden = horas || hhee; $('panel-horas').hidden = !horas; $('panel-hhee').hidden = !hhee;
+    for (const [id,active] of [['tab-viajes',!horas&&!hhee],['tab-horas',horas],['tab-hhee',hhee]]) {
       $(id).classList.toggle('active', active); $(id).setAttribute('aria-selected', String(active)); $(id).tabIndex = active ? 0 : -1;
     }
     if (horas && !loaded) {
@@ -54,9 +55,9 @@
       } catch(e) { msg(e.message, true); }
     }
   }
-  $('tab-viajes').onclick = () => tab(false); $('tab-horas').onclick = () => tab(true);
+  $('tab-viajes').onclick = () => tab('viajes'); $('tab-horas').onclick = () => tab('horas'); $('tab-hhee').onclick = () => tab('hhee');
   document.querySelector('.main-tabs').addEventListener('keydown', e => {
-    if (['ArrowLeft','ArrowRight','Home','End'].includes(e.key)) { e.preventDefault(); const h = e.key === 'End' || (e.key !== 'Home' && e.target.id === 'tab-viajes'); tab(h); $(h?'tab-horas':'tab-viajes').focus(); }
+    if (['ArrowLeft','ArrowRight','Home','End'].includes(e.key)) { e.preventDefault(); const ids=['tab-viajes','tab-horas','tab-hhee']; const current=ids.indexOf(e.target.id); const next=e.key==='Home'?0:e.key==='End'?ids.length-1:e.key==='ArrowRight'?Math.min(ids.length-1,current+1):Math.max(0,current-1); tab(ids[next].replace('tab-','')); $(ids[next]).focus(); }
   });
   const today = nowLocal().slice(0,10); $('he-hasta').value = today; $('he-desde').value = today.slice(0,8)+'01';
   let lastQuery = '';

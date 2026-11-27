@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nómina de Agencia · VigIA</title>
+  <link rel="stylesheet" href="/css/nomina_agencia.css?v=25">
+  <script src="/js/nomina_agencia.js?v=16" defer></script>
+  <script src="/js/nomina_legajero.js?v=14" defer></script>
+  <script src="/js/nomina_indicadores.js?v=4" defer></script>
+</head>
+<body>
+  <main>
+    <header class="module-header">
+      <div class="brand-strip">
+        <a class="brand-home" href="/selector" aria-label="VigIA, ir al selector">
+          <img src="/resources/APPLogo.png" alt="VigIA" width="52" height="46">
+        </a>
+        <img class="brand-coto" src="/resources/CotoLogo.svg" alt="Coto" width="74" height="34">
+      </div>
+      <nav aria-label="Navegación de VigIA">
+        <a href="/selector"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m6-6-6 6 6 6"/></svg>Selector</a>
+        <a id="rrhh-link" href="/novedades-cd" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4m8-4v4M4 10h16m-12 5h3"/></svg>Tablero RRHH</a>
+      </nav>
+      <div class="module-hero">
+        <div class="hero-copy">
+          <p>Recursos Humanos</p>
+          <h1>Nómina de Agencia</h1>
+        </div>
+        <div class="hero-art" aria-hidden="true">
+          <svg viewBox="0 0 360 140" fill="none">
+            <circle cx="246" cy="77" r="65" fill="#fff" fill-opacity=".08"/>
+            <circle cx="246" cy="77" r="48" stroke="#c3f5d7" stroke-opacity=".35"/>
+            <path d="M12 99C91 99 119 30 199 30s86 50 153 50" stroke="#cff4db" stroke-opacity=".48" stroke-dasharray="4 8"/>
+            <g transform="translate(100 34) rotate(-9 70 38)">
+              <rect width="140" height="76" rx="15" fill="#113e34" stroke="#a2d9bd"/>
+              <circle cx="35" cy="38" r="19" fill="#3c8067"/>
+              <circle cx="35" cy="34" r="6" fill="#e0f7e9"/>
+              <path d="M24 48a11 11 0 0 1 22 0" fill="#e0f7e9"/>
+              <path d="M65 31h51M65 44h39" stroke="#b0dec7" stroke-width="5" stroke-linecap="round"/>
+            </g>
+            <g transform="translate(216 48) rotate(10 35 35)">
+              <rect width="71" height="68" rx="14" fill="#f5d697" stroke="#fff1c7"/>
+              <path d="M12 24h47M24 13v10m23-10v10" stroke="#684d1a" stroke-width="3" stroke-linecap="round"/>
+              <path d="m24 42 8 8 16-17" stroke="#315b46" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+            </g>
+            <circle cx="81" cy="78" r="5" fill="#f5d697"/>
+            <circle cx="307" cy="34" r="4" fill="#f5d697"/>
+            <path d="M317 108v12m-6-6h12" stroke="#e0f7e9" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+        </div>
+      </div>
+    </header>
+    <div class="module-tabs" role="tablist" aria-label="Nómina de Agencia">
+      <div class="module-tab-group" role="presentation">
+        <button type="button" id="tab-nomina" class="module-tab-primary" role="tab" aria-selected="true" aria-controls="panel-nomina">Nómina</button>
+        <button type="button" id="tab-indicadores" role="tab" aria-label="Informes de movimientos" aria-selected="false" aria-controls="panel-indicadores" tabindex="-1">Informes<span class="module-tab-long" aria-hidden="true"> de movimientos</span></button>
+      </div>
+      <div class="module-tab-group module-tab-external" role="presentation">
+        <button type="button" id="tab-legajero" role="tab" aria-label="Legajero y dotación" aria-selected="false" aria-controls="panel-legajero" tabindex="-1">Legajero<span class="module-tab-long" aria-hidden="true"> y dotación</span></button>
+      </div>
+    </div>
+    <div id="panel-nomina" role="tabpanel" aria-labelledby="tab-nomina">
+    <p class="notice">El hito de seis meses proviene de la planilla. Los vínculos pendientes se muestran como activos cuando se confirma el legajo externo vigente.</p>
+    <div class="overview" id="overview" hidden>
+      <section aria-labelledby="resumen-estado">
+        <h2 id="resumen-estado" class="panel-title"><span class="panel-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 5H6a2 2 0 0 0-2 2v13h16V7a2 2 0 0 0-2-2h-3"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="m8 13 3 3 5-5"/></svg></span>Estado de los vínculos</h2>
+        <div id="state-chart"></div>
+      </section>
+      <section aria-labelledby="resumen-agencia">
+        <h2 id="resumen-agencia" class="panel-title"><span class="panel-icon panel-icon--amber" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 19h16M7 15v-3m5 3V8m5 7V5"/></svg></span>Registros por agencia</h2>
+        <div id="agency-chart"></div>
+      </section>
+      <section class="unit-overview" aria-labelledby="resumen-unidad">
+        <h2 id="resumen-unidad" class="panel-title"><span class="panel-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4v8h8"/></svg></span>Registros por unidad organizativa</h2>
+        <div id="unit-chart" class="unit-chart"></div>
+      </section>
+    </div>
+    <div class="workspace">
+    <section class="roster" aria-labelledby="nomina">
+      <div class="roster-heading">
+        <h2 id="nomina" class="panel-title"><span class="panel-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M6 16a3 3 0 0 1 6 0m3-6h3m-3 5h3"/></svg></span>Personal de agencia</h2>
+        <button id="new-link" class="primary" type="button" hidden>+ Nuevo ingreso</button>
+      </div>
+      <div class="filters">
+        <label>Buscar <input type="search" id="buscar" placeholder="Nombre o legajo"></label>
+        <label>Agencia <select id="agencia"><option value="">Todas</option></select></label>
+        <div class="status-filter">
+          <span id="estado-label">Estado</span>
+          <details id="estado">
+            <summary aria-labelledby="estado-label estado-selection"><span id="estado-selection">Activo</span></summary>
+            <div class="status-filter-options" role="group" aria-labelledby="estado-label">
+              <label><input type="checkbox" value="Activo" checked> Activo</label>
+              <label><input type="checkbox" value="A verificar"> A verificar</label>
+              <label><input type="checkbox" value="Baja Solicitada"> Baja Solicitada</label>
+              <label><input type="checkbox" value="Baja"> Baja</label>
+              <div class="status-filter-actions">
+                <button type="button" id="estado-all">Todos</button>
+                <button type="button" id="estado-none">Ninguno</button>
+              </div>
+            </div>
+          </details>
+        </div>
+        <label>Continuidad <select id="continuidad"><option value="">Todas</option></select></label>
+        <label>Unidad organizativa <select id="unidad-organizativa"><option value="">Todas</option></select></label>
+      </div>
+      <p id="resultados" role="status"></p>
+      <div class="table-wrap" tabindex="0" role="region" aria-label="Resultados de la nómina">
+        <table>
+          <thead><tr>
+            <th scope="col" aria-sort="ascending"><button type="button" data-sort="name">Persona</button></th>
+            <th scope="col"><button type="button" data-sort="badge">Legajo</button></th>
+            <th scope="col" id="roster-actions" hidden>Acciones</th>
+            <th scope="col"><button type="button" data-sort="agency">Agencia</button></th>
+            <th scope="col"><button type="button" data-sort="sector">Unidad organizativa</button></th>
+            <th scope="col"><button type="button" data-sort="status">Estado</button></th>
+            <th scope="col"><button type="button" data-sort="continuity">Continuidad</button></th>
+            <th scope="col"><button type="button" data-sort="expiry">Hito de seis meses</button></th>
+          </tr></thead>
+          <tbody id="filas"></tbody>
+        </table>
+      </div>
+    </section>
+    <section class="agenda" aria-labelledby="pendientes">
+      <h2 id="pendientes" class="panel-title"><span class="panel-icon panel-icon--amber" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4m8-4v4M4 10h16m-8 3v3l2 1"/></svg></span>Próximos hitos de seis meses</h2>
+      <p id="agenda-count" class="secondary" role="status"></p>
+      <ul id="agenda"></ul>
+      <button id="agenda-toggle" type="button" aria-controls="agenda" aria-expanded="false" hidden>Ver todos los hitos</button>
+    </section>
+    </div>
+    </div>
+    <div id="panel-legajero" role="tabpanel" aria-labelledby="tab-legajero" hidden>
+      <div class="employee-filters">
+          <label class="employee-search">Buscar empleado <input id="legajero-search" type="search"></label>
+          <label class="employee-check"><input id="legajero-external" type="checkbox" checked> Solo externos</label>
+          <label class="employee-check"><input id="legajero-pickers" type="checkbox" checked> Solo armadores</label>
+          <label class="employee-check"><input id="legajero-rework" type="checkbox" checked> Solo retrabajo</label>
+          <button type="button" id="legajero-refresh">Actualizar</button>
+      </div>
+      <div class="headcount-export" id="headcount-export" hidden>
+      <section class="headcount-share" aria-labelledby="headcount-title">
+        <div class="headcount-heading">
+          <h2 id="headcount-title"></h2>
+          <p id="headcount-context"></p>
+          <p id="headcount-date"></p>
+        </div>
+        <div class="headcount-metrics" id="headcount-metrics"></div>
+        <p class="headcount-own" id="headcount-own"></p>
+        <div id="headcount-charts"></div>
+      </section>
+      <div class="headcount-export-actions">
+        <button id="headcount-copy" type="button">Copiar como imagen</button>
+        <p id="headcount-copy-status" class="secondary" role="status"></p>
+      </div>
+      </div>
+      <section class="legajero-panel" aria-labelledby="employees-title">
+        <h2 id="employees-title" class="panel-title"><span class="panel-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M6 16a3 3 0 0 1 6 0m3-6h3m-3 5h3"/></svg></span>Empleados de la subdivisión 093</h2>
+        <p id="legajero-status" class="secondary" role="status"></p>
+        <div id="legajero-wrap" class="table-wrap" tabindex="0" role="region" aria-label="Empleados de la subdivisión 093" hidden>
+          <table><thead id="legajero-columns"></thead><tbody id="legajero-rows"></tbody></table>
+        </div>
+        <div class="form-actions" id="legajero-pages" hidden>
+          <button id="legajero-prev" type="button">Anterior</button>
+          <span id="legajero-page" aria-live="polite"></span>
+          <button id="legajero-next" type="button">Siguiente</button>
+        </div>
+      </section>
+    </div>
+    <div id="panel-indicadores" role="tabpanel" aria-labelledby="tab-indicadores" hidden>
+      <section class="indicator-controls" aria-labelledby="indicator-title">
+        <h2 id="indicator-title">Movimientos de personal de agencia</h2>
+        <div class="filters">
+          <label>Desde <input id="indicator-from" type="date" required></label>
+          <label>Hasta <input id="indicator-to" type="date" required></label>
+          <label>Agencia <select id="indicator-agency"><option value="">Todas</option></select></label>
+          <button type="button" id="indicator-reset">Mes anterior</button>
+        </div>
+        <p id="indicator-status" class="secondary" role="status"></p>
+      </section>
+      <div id="indicator-metrics" class="indicator-metrics"></div>
+      <div id="indicator-charts" class="indicator-charts"></div>
+      <p id="indicator-note" class="secondary" hidden>Las efectivizaciones se cuentan en la fecha de baja del vínculo de agencia. Son parte de las bajas del período. Los movimientos sin fecha registrada quedan fuera del rango.</p>
+    </div>
+  </main>
+  <dialog id="ficha" aria-labelledby="nombre-ficha">
+    <h2 id="nombre-ficha"></h2>
+    <dl id="datos-ficha"></dl>
+    <details id="history" hidden><summary>Historial de cambios</summary><ul id="history-items"></ul></details>
+    <form method="dialog" class="form-actions">
+      <button id="edit-link" type="button" hidden>Editar vínculo</button>
+      <button id="request-exit" class="primary" type="button" hidden>Solicitar baja</button>
+      <a id="exit-mail" href="" hidden>Abrir borrador de baja</a>
+      <button id="close-link" type="button" hidden>Registrar baja</button>
+      <button autofocus>Cerrar ficha</button>
+    </form>
+  </dialog>
+  <dialog id="link-dialog" aria-labelledby="link-title">
+    <h2 id="link-title"></h2>
+    <form id="link-form">
+      <div id="identity-fields" class="editor-fields">
+        <label>DNI <input name="dni" inputmode="numeric" pattern="[0-9]{7,8}" maxlength="8" required></label>
+        <button id="find-dni" type="button">Buscar DNI</button>
+        <p id="identity-status" class="secondary editor-wide" role="status"></p>
+        <label class="editor-wide">Nombre y apellido <input name="name" maxlength="200" required></label>
+        <label>Sexo <input name="sex" maxlength="50"></label>
+      </div>
+      <div class="editor-fields">
+        <label>Agencia <input name="agency" list="agency-options" maxlength="120" required></label>
+        <datalist id="agency-options"></datalist>
+        <label>Legajo de agencia <input name="badge" maxlength="50" required></label>
+        <label>Ingreso <input name="start" type="date" required></label>
+        <label>Vencimiento contractual <input name="contractExpiry" type="date"></label>
+        <label>Sector o descripción de UO <input name="sector" maxlength="160"></label>
+        <label>Unidad operativa <input name="uo" maxlength="80"></label>
+        <label>Turno <input name="shift" maxlength="80"></label>
+        <label>Continuidad <input name="continuity" list="continuity-options" maxlength="120"></label>
+        <datalist id="continuity-options"><option>En proceso</option><option>No avanza</option><option>Pendiente de baja</option></datalist>
+        <label>Baja prevista <input name="plannedExit" type="date"></label>
+        <label class="editor-wide">Motivo u observación <textarea name="reason" maxlength="500" rows="2"></textarea></label>
+      </div>
+      <p class="form-error" role="alert"></p>
+      <div class="form-actions">
+        <button type="button" data-cancel>Cancelar</button>
+        <button type="submit" class="primary">Guardar vínculo</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="exit-dialog" aria-labelledby="exit-title">
+    <h2 id="exit-title">Registrar baja</h2>
+    <p id="exit-person"></p>
+    <form id="exit-form">
+      <div class="editor-fields">
+        <label><span id="exit-date-label">Fecha efectiva de baja</span><input name="exit" type="date" required></label>
+        <label class="editor-wide">Motivo <textarea name="reason" maxlength="500" rows="2"></textarea></label>
+      </div>
+      <p class="form-error" role="alert"></p>
+      <div class="form-actions">
+        <button type="button" data-cancel>Cancelar</button>
+        <button id="exit-submit" type="submit" class="primary">Confirmar baja</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

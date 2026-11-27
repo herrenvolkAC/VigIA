@@ -50,6 +50,10 @@
     @media(max-width:1280px){.indicator-layout{grid-template-columns:1fr}.ai-side{grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:auto}}
     @media(max-width:1180px){.toolbar,.analysis-toolbar{grid-template-columns:repeat(2,minmax(0,1fr))}.section-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.hero,.insight-strip{grid-template-columns:1fr}.analysis-kpis,.estrato-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.card-metric-value{font-size:21px}}
     @media(max-width:760px){.paper-app{padding:0 10px 14px}.paper-header,.page-head,.toolbar,.section-grid{grid-template-columns:1fr}.card-grid{grid-template-columns:repeat(4,minmax(240px,1fr));overflow:auto}.header-right{justify-self:start;flex-wrap:wrap}}
+    .production-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:14px}.production-kpis .analysis-kpi-value{font-size:clamp(20px,2.3vw,30px);overflow-wrap:anywhere}.production-kpis .card-sub{margin-top:7px}.production-charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-bottom:14px}.production-charts .chart-panel{min-height:0}.production-chart{display:block;width:100%;height:auto;min-width:0}.production-chart .axis-label{font-family:'IBM Plex Mono',monospace;font-size:11px;fill:var(--ink-soft)}.production-chart .grid{stroke:var(--rule);stroke-width:1}.production-chart .axis{stroke:var(--rule-strong);stroke-width:1}.production-chart-wide{grid-column:1/-1}.production-chart-note{font-size:12px;color:var(--ink-soft);margin-top:8px}.production-sector-list{max-height:420px;overflow:auto}.production-sector-row{display:grid;grid-template-columns:minmax(100px,.8fr) minmax(60px,2fr) minmax(105px,1fr);gap:12px;align-items:center;padding:9px 0;border-bottom:1px solid var(--rule)}.production-sector-name{font-size:12px;overflow-wrap:anywhere}.production-sector-track{height:14px;background:var(--bg);position:relative}.production-sector-fill{height:100%;background:var(--blue)}.production-sector-value{text-align:right;font-size:12px}.production-sector-value span{display:block;color:var(--ink-soft);font-size:11px;margin-top:3px}
+    .production-charts .chart-title{flex-wrap:wrap;align-items:baseline}.production-plot{overflow-x:auto}.production-plot .production-chart{min-width:520px}
+    @media(max-width:850px){.production-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.production-charts{grid-template-columns:1fr}.production-sector-row{gap:8px;grid-template-columns:minmax(90px,1fr) minmax(35px,1fr) minmax(90px,1fr)}}
+    @media(max-width:420px){.production-kpis{grid-template-columns:1fr}.production-sector-row{grid-template-columns:minmax(90px,1fr) minmax(80px,1fr)}.production-sector-track{display:none}}
   </style>
 </head>
 <body>
@@ -335,16 +339,17 @@
       </section>
       </section>
     </section>
-    <section id="production-panel" class="hidden" aria-label="Producción de Picking">
-      <div class="hero"><div><div class="kicker">Picking · Histórico</div><h2 class="hero-title">Producción</h2><div class="hero-sub">Consulta los bultos preparados por rango de fechas, división y sector (máximo dos meses). Fuente: producción real de etapas de Picking del histórico local.</div></div></div>
+    <section id="production-panel" class="hidden" aria-label="Producción">
+      <div class="hero"><div><div class="kicker" id="prod-kicker">Producción · Oracle</div><h2 class="hero-title">Producción</h2><div class="hero-sub" id="prod-description">Consulta la producción por día logístico, división y sector, directamente en Oracle. Máximo un mes por consulta. Clark incluye solo Surtido P.C.</div></div></div>
       <div class="toolbar" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr))">
+        <label class="field" id="prod-operation-field"><span class="label">Operación</span><select id="prod-operation" onchange="resetProduction()"><option value="PICKING">Picking</option><option value="CLARK_SPC">Clark · Surtido P.C</option></select></label>
         <label class="field"><span class="label">Inicio</span><input id="prod-from" type="date" onchange="resetProduction()"></label>
         <label class="field"><span class="label">Fin</span><input id="prod-to" type="date" onchange="resetProduction()"></label>
         <label class="field"><span class="label">División</span><select id="prod-division" onchange="productionSectors(); renderProduction()"><option value="">Todas</option></select></label>
         <label class="field"><span class="label">Sector</span><select id="prod-sector" onchange="renderProduction()"><option value="">Todos</option></select></label>
         <button class="primary-btn" id="prod-load" onclick="loadProduction()">Consultar</button>
       </div>
-      <div id="prod-status" class="status" role="status" style="margin-bottom:12px">Selecciona inicio y fin y consulta la producción (máximo dos meses).</div>
+      <div id="prod-status" class="status" role="status" style="margin-bottom:12px">Selecciona inicio y fin y consulta la producción (máximo un mes).</div>
       <div id="prod-results"><div class="empty">Consulta un rango de fechas para ver la producción.</div></div>
     </section>
   </main>
@@ -650,6 +655,86 @@
 
   let productionData = null;
   let productionRequest = 0;
+  let productionLoading = false;
+  let productionTab = 'kpis';
+
+  function setProductionTab(next) {
+    productionTab = next === 'detalle' ? 'detalle' : 'kpis';
+    ['kpis', 'detalle'].forEach(tab => {
+      $(`prod-tab-${tab}`)?.classList.toggle('active', productionTab === tab);
+      $(`prod-tab-${tab}`)?.setAttribute('aria-selected', String(productionTab === tab));
+      $(`prod-panel-${tab}`)?.classList.toggle('hidden', productionTab !== tab);
+    });
+  }
+
+  function productionMetrics(data, division='', sector='') {
+    const rows = data.detalle.filter(r => (!division || r.division === division) && (!sector || r.sector === sector));
+    const daily = new Map(data.dias_consultados.map(day => [day, 0]));
+    const sectors = new Map();
+    rows.forEach(row => {
+      const quantity = Number(row.cantidad || 0);
+      daily.set(row.fecha, (daily.get(row.fecha) || 0) + quantity);
+      const key = JSON.stringify([row.division, row.sector]);
+      if (!sectors.has(key)) sectors.set(key, {division:row.division, sector:row.sector, quantity:0});
+      sectors.get(key).quantity += quantity;
+    });
+    let accumulated = 0;
+    const points = [...daily].sort(([a], [b]) => a.localeCompare(b)).map(([day, quantity]) => ({day, quantity, accumulated:accumulated += quantity}));
+    const total = points.reduce((sum, p) => sum + p.quantity, 0);
+    const active = points.filter(p => p.quantity > 0);
+    const peak = active.reduce((best, point) => !best || point.quantity > best.quantity ? point : best, null);
+    return {rows, points, total, activeDays:active.length, average:active.length ? total / active.length : null, peak,
+      peakTies:peak ? active.filter(p => p.quantity === peak.quantity).length : 0,
+      sectors:[...sectors.values()].sort((a,b) => b.quantity-a.quantity || String(a.sector).localeCompare(String(b.sector)))};
+  }
+
+  function productionChart(points, accumulated, unit) {
+    if (!points.length) return '<div class="empty">Sin días para graficar.</div>';
+    const w=700, h=280, left=74, right=18, top=22, bottom=44;
+    const width=w-left-right, height=h-top-bottom;
+    const values=points.map(p => accumulated ? p.accumulated : p.quantity);
+    const low=Math.min(0,...values), high=Math.max(1,...values);
+    const y=value => top + (high-value)/(high-low)*height;
+    const step=width/points.length;
+    const x=index => left+step*(index+.5);
+    const labelEvery=Math.max(1,Math.ceil(points.length/8));
+    const dateLabel=day => day.split('-').reverse().slice(0,2).join('/');
+    const grid=Array.from({length:5},(_,i) => {
+      const value=low+(high-low)*i/4;
+      return `<line class="grid" x1="${left}" y1="${y(value)}" x2="${w-right}" y2="${y(value)}"/><text class="axis-label" text-anchor="end" x="${left-9}" y="${y(value)+4}">${esc(num(value))}</text>`;
+    }).join('');
+    const labels=points.map((p,i) => i===0 || i===points.length-1 || (i%labelEvery===0 && points.length-1-i>=labelEvery) ? `<text class="axis-label" text-anchor="middle" x="${x(i)}" y="${h-15}">${esc(dateLabel(p.day))}</text>` : '').join('');
+    const title=(p,value) => esc(`${p.day.split('-').reverse().join('/')} · ${num(value)} ${unit}`);
+    const marks=accumulated
+      ? `${points.length>1 ? `<polyline fill="none" stroke="var(--green)" stroke-width="2.5" points="${points.map((p,i) => `${x(i)},${y(values[i])}`).join(' ')}"/>` : ''}${points.map((p,i) => `<circle cx="${x(i)}" cy="${y(values[i])}" r="3.5" fill="var(--green)"><title>${title(p,values[i])}</title></circle>`).join('')}`
+      : points.map((p,i) => `<rect x="${x(i)-Math.min(32,step*.7)/2}" y="${Math.min(y(values[i]),y(0))}" width="${Math.min(32,step*.7)}" height="${Math.abs(y(values[i])-y(0))}" fill="var(--blue)"><title>${title(p,values[i])}</title></rect>`).join('');
+    return `<div class="production-plot"><svg class="production-chart" viewBox="0 0 ${w} ${h}" role="img" aria-label="${accumulated ? 'Producción acumulada' : 'Producción diaria'} en ${esc(unit)}">${grid}<line class="axis" x1="${left}" y1="${y(0)}" x2="${w-right}" y2="${y(0)}"/>${labels}${marks}</svg></div>`;
+  }
+
+  function productionSectorChart(metrics, unit) {
+    if (!metrics.sectors.some(row => row.quantity !== 0)) return '<div class="empty">Sin producción para comparar sectores.</div>';
+    const max=Math.max(1,...metrics.sectors.map(row => Math.abs(row.quantity)));
+    return `<div class="production-sector-list">${metrics.sectors.map(row => `<div class="production-sector-row">
+      <div class="production-sector-name"><strong>${esc(row.sector)}</strong><div class="card-sub">${esc(row.division)}</div></div>
+      <div class="production-sector-track" aria-hidden="true"><div class="production-sector-fill" style="width:${Math.abs(row.quantity)/max*100}%"></div></div>
+      <div class="production-sector-value mono">${esc(num(row.quantity))}<span>${metrics.total>0 ? `${esc(pct(row.quantity/metrics.total*100))} del total` : 'Sin base porcentual'} · ${esc(unit)}</span></div>
+    </div>`).join('')}</div>`;
+  }
+
+  function productionRangeLimit(from, months) {
+    const start = new Date(`${from}T00:00:00`);
+    const limit = new Date(start.getFullYear(), start.getMonth() + months, 1);
+    limit.setDate(Math.min(start.getDate(), new Date(limit.getFullYear(), limit.getMonth() + 1, 0).getDate()));
+    limit.setDate(limit.getDate() - 1);
+    return limit;
+  }
+
+  function productionControls() {
+    const from = $('prod-from').value;
+    $('prod-to').min = from;
+    const limit = productionRangeLimit(from, 1);
+    $('prod-to').max = Number.isFinite(limit.getTime()) ? `${limit.getFullYear()}-${String(limit.getMonth()+1).padStart(2,'0')}-${String(limit.getDate()).padStart(2,'0')}` : '';
+  }
 
   function resetProduction() {
     productionRequest++;
@@ -657,9 +742,10 @@
     $('prod-division').innerHTML = '<option value="">Todas</option>';
     $('prod-sector').innerHTML = '<option value="">Todos</option>';
     $('prod-results').innerHTML = '<div class="empty">Consulta un rango de fechas para ver la producción.</div>';
-    $('prod-status').textContent = 'Selecciona inicio y fin y consulta la producción (máximo dos meses).';
+    productionControls();
+    $('prod-status').textContent = 'Selecciona inicio y fin y consulta la producción (máximo un mes).';
     $('prod-status').classList.remove('error');
-    $('prod-load').disabled = false;
+    $('prod-load').disabled = productionLoading;
   }
 
   function productionSectors() {
@@ -674,22 +760,23 @@
     const from = $('prod-from').value;
     const to = $('prod-to').value;
     const start = new Date(`${from}T00:00:00`);
-    const limit = new Date(start.getFullYear(), start.getMonth() + 2, 1);
-    limit.setDate(Math.min(start.getDate(), new Date(limit.getFullYear(), limit.getMonth() + 1, 0).getDate()));
-    limit.setDate(limit.getDate() - 1);
+    const limit = productionRangeLimit(from, 1);
     const end = new Date(`${to}T00:00:00`);
     if (!from || !to || !Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || to < from || end > limit) {
-      $('prod-status').textContent = 'Selecciona inicio y fin válidos, en orden y con un rango máximo de dos meses.';
+      $('prod-status').textContent = 'Selecciona inicio y fin válidos, en orden y con un rango máximo de un mes.';
       $('prod-status').classList.add('error');
       return;
     }
     const request = ++productionRequest;
+    productionLoading = true;
     $('prod-load').disabled = true;
     $('prod-status').classList.remove('error');
-    $('prod-status').textContent = 'Consultando producción del histórico local…';
+    $('prod-status').textContent = 'Consultando producción directamente en Oracle…';
     $('prod-results').innerHTML = '';
     try {
-      const res = await fetch(`/api/rendimiento-online/produccion?${new URLSearchParams({fecha_desde:from, fecha_hasta:to})}`, {credentials:'same-origin'});
+      const params = new URLSearchParams({fecha_desde:from, fecha_hasta:to});
+      params.set('operacion', $('prod-operation').value);
+      const res = await fetch(`/api/rendimiento-online/produccion/oracle?${params}`, {credentials:'same-origin'});
       const data = await res.json();
       if (request !== productionRequest) return;
       if (!res.ok) throw new Error(data.detail || 'No se pudo consultar la producción.');
@@ -706,7 +793,8 @@
       $('prod-status').textContent = err.message || 'Error al consultar producción.';
       $('prod-status').classList.add('error');
     } finally {
-      if (request === productionRequest) $('prod-load').disabled = false;
+      productionLoading = false;
+      $('prod-load').disabled = false;
     }
   }
 
@@ -714,30 +802,44 @@
     if (!productionData) return;
     const division = $('prod-division').value;
     const sector = $('prod-sector').value;
-    const rows = productionData.detalle.filter(r => (!division || r.division === division) && (!sector || r.sector === sector));
-    const missing = productionData.dias_faltantes;
-    const loaded = productionData.dias_cargados;
-    const total = rows.reduce((sum, r) => sum + Number(r.bultos || 0), 0);
-    const daily = new Map();
-    rows.forEach(r => daily.set(r.fecha, (daily.get(r.fecha) || 0) + Number(r.bultos || 0)));
-    const partial = missing.length > 0;
-    $('prod-status').textContent = partial
-      ? `Total parcial: ${loaded.length} de ${loaded.length + missing.length} días cargados. Faltan cargas del histórico; no se consideran días con producción cero.`
-      : `Rango completo: ${loaded.length} días cargados en el histórico local.`;
+    const clark = productionData.operacion === 'CLARK_SPC';
+    const quantityLabel = clark ? 'Producción real · unidades registradas' : 'Bultos preparados';
+    const operationLabel = clark ? 'Clark · Surtido P.C' : 'Picking';
+    const metrics = productionMetrics(productionData, division, sector);
+    const rows = metrics.rows;
+    const days = productionData.dias_consultados;
+    const total = metrics.total;
+    const daily = new Map(metrics.points.map(point => [point.day, point.quantity]));
+    const unit = clark ? 'unidades registradas' : 'bultos';
+    const peakDay = metrics.peak ? metrics.peak.day.split('-').reverse().join('/') : 'Sin producción';
+    $('prod-status').textContent = `Oracle · ${operationLabel} · ${num(productionData.query_seconds)} s de consulta · ${productionData.cache_hit ? 'Resultado reutilizado (hasta 5 min)' : 'Consulta nueva'} · ${productionData.consultado_en.replace('T',' ')}. Los días sin registros se muestran en cero.`;
     $('prod-status').classList.remove('error');
     $('prod-results').innerHTML = `
-      <div class="analysis-kpis" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr))">
-        <div class="analysis-kpi"><div class="analysis-kpi-label">Bultos preparados${partial ? ' · parcial' : ''}</div><div class="analysis-kpi-value">${loaded.length ? num(total) : '—'}</div></div>
-        <div class="analysis-kpi"><div class="analysis-kpi-label">Período</div><div class="ai-value">${esc(productionData.fecha_desde.split('-').reverse().join('/'))} al ${esc(productionData.fecha_hasta.split('-').reverse().join('/'))}</div><div class="card-sub">${esc(division || 'Todas las divisiones')} · ${esc(sector || 'Todos los sectores')}</div></div>
-        <div class="analysis-kpi"><div class="analysis-kpi-label">Días con producción</div><div class="analysis-kpi-value">${daily.size}</div></div>
+      <div class="crumb"><strong>${esc(operationLabel)}</strong> · ${esc(productionData.fecha_desde.split('-').reverse().join('/'))} al ${esc(productionData.fecha_hasta.split('-').reverse().join('/'))} · ${esc(division || 'Todas las divisiones')} · ${esc(sector || 'Todos los sectores')}</div>
+      <div class="tabs" role="tablist" aria-label="Vistas de producción">
+        <button class="tab-btn ${productionTab==='kpis' ? 'active' : ''}" role="tab" id="prod-tab-kpis" aria-selected="${productionTab==='kpis'}" aria-controls="prod-panel-kpis" onclick="setProductionTab('kpis')">KPIs de producción</button>
+        <button class="tab-btn ${productionTab==='detalle' ? 'active' : ''}" role="tab" id="prod-tab-detalle" aria-selected="${productionTab==='detalle'}" aria-controls="prod-panel-detalle" onclick="setProductionTab('detalle')">Detalle diario</button>
       </div>
-      ${!loaded.length ? '<div class="empty">No hay cargas para este rango. Consulta la recarga del histórico con un administrador.</div>' : `
-      ${!rows.length ? '<div class="empty">Sin producción registrada para los filtros seleccionados en los días cargados.</div>' : ''}
-      <section class="panel"><div class="panel-head"><div class="panel-title">Producción diaria · Picking</div></div>
-      <div class="table-wrap"><table style="min-width:320px"><thead><tr><th>Fecha</th><th class="num">Bultos preparados</th></tr></thead><tbody>
-      ${loaded.map(day => `<tr><td class="mono">${esc(day.split('-').reverse().join('/'))}</td><td class="num mono">${num(daily.get(day) || 0)}</td></tr>`).join('')}
-      </tbody><tfoot><tr><th>Total${partial ? ' parcial' : ''}</th><th class="num">${num(total)}</th></tr></tfoot></table></div></section>`}
-      ${partial ? `<details class="panel"><summary class="panel-head">Días sin carga (${missing.length})</summary><div class="panel-body mono">${missing.map(d => esc(d.split('-').reverse().join('/'))).join(' · ')}</div></details>` : ''}`;
+      <section id="prod-panel-kpis" role="tabpanel" aria-labelledby="prod-tab-kpis" class="${productionTab==='kpis' ? '' : 'hidden'}">
+      <div class="production-kpis">
+        <div class="analysis-kpi"><div class="analysis-kpi-label">${quantityLabel}</div><div class="analysis-kpi-value">${num(total)}</div><div class="card-sub">Total del rango seleccionado</div></div>
+        <div class="analysis-kpi"><div class="analysis-kpi-label">Promedio diario</div><div class="analysis-kpi-value">${metrics.average===null ? '—' : num(metrics.average)}</div><div class="card-sub">${esc(unit)} por día con producción</div></div>
+        <div class="analysis-kpi"><div class="analysis-kpi-label">Día de mayor producción</div><div class="analysis-kpi-value">${metrics.peak ? num(metrics.peak.quantity) : '—'}</div><div class="card-sub">${esc(peakDay)}${metrics.peakTies>1 ? ` · Primer día de ${metrics.peakTies} con el mismo máximo` : ''}</div></div>
+        <div class="analysis-kpi"><div class="analysis-kpi-label">Días con producción</div><div class="analysis-kpi-value">${num(metrics.activeDays)}</div><div class="card-sub">De ${num(days.length)} días consultados</div></div>
+      </div>
+      <div class="production-charts">
+        <article class="chart-panel"><div class="chart-title"><strong>Evolución diaria</strong><span>${esc(unit)}</span></div>${productionChart(metrics.points,false,unit)}<div class="production-chart-note">Volumen por día. Los días sin registros se muestran en cero.</div></article>
+        <article class="chart-panel"><div class="chart-title"><strong>Producción acumulada</strong><span>${esc(unit)}</span></div>${productionChart(metrics.points,true,unit)}<div class="production-chart-note">Suma de la producción desde el inicio del rango.</div></article>
+        <article class="chart-panel production-chart-wide"><div class="chart-title"><strong>Participación por sector</strong><span>${num(metrics.sectors.length)} sectores</span></div>${productionSectorChart(metrics,unit)}<div class="production-chart-note">Cantidad y porcentaje sobre el total de los filtros seleccionados.</div></article>
+      </div>
+      </section>
+      <section id="prod-panel-detalle" role="tabpanel" aria-labelledby="prod-tab-detalle" class="${productionTab==='detalle' ? '' : 'hidden'}">
+      ${!rows.length ? '<div class="empty">Sin producción registrada para los filtros seleccionados en el rango consultado.</div>' : ''}
+      <section class="panel"><div class="panel-head"><div class="panel-title">Producción diaria · ${operationLabel}</div></div>
+      <div class="table-wrap"><table style="min-width:320px"><thead><tr><th>Fecha</th><th class="num">${quantityLabel}</th></tr></thead><tbody>
+      ${days.map(day => `<tr><td class="mono">${esc(day.split('-').reverse().join('/'))}</td><td class="num mono">${num(daily.get(day) || 0)}</td></tr>`).join('')}
+      </tbody><tfoot><tr><th>Total</th><th class="num">${num(total)}</th></tr></tfoot></table></div></section>
+      </section>`;
   }
 
   function setMainSection(next) {
@@ -757,6 +859,7 @@
         $('prod-from').value = `${prefix}-01`;
         $('prod-to').value = `${prefix}-${new Date(now.getFullYear(), now.getMonth()+1, 0).getDate()}`;
       }
+      productionControls();
       return;
     }
     if (mainSection === 'historico') {
@@ -2206,6 +2309,7 @@
     $('hist-cache-btn')?.classList.toggle('hidden', !canViewPremiums);
     if (!canViewPremiums && historicTab === 'premios') setHistoricTab('analisis');
     const appInfo = await fetch('/api/app-info', {credentials:'same-origin'}).then(r => r.ok ? r.json() : null).catch(() => null);
+    productionControls();
     if (appInfo?.show_banner && appInfo.banner) {
       $('env-banner').textContent = appInfo.banner;
       $('env-banner').classList.add('visible');

@@ -999,7 +999,7 @@ def _productive_db_local_only_enabled() -> bool:
     return os.getenv("PRODUCTIVE_DB_LOCAL_ONLY", "0").strip().lower() in {"1", "true", "yes", "si"}
 
 
-def _query_productive_db_sql(query: str, *, fecha_desde: str, fecha_hasta: str, legajo: str | None = None) -> list[dict[str, Any]]:
+def _query_productive_db_sql(query: str, *, fecha_desde: str, fecha_hasta: str, legajo: str | None = None, raw_sql: bool = False, timeout_seconds: int | None = None) -> list[dict[str, Any]]:
     if _productive_db_local_only_enabled():
         raise RuntimeError(
             "La BD productiva Oracle esta temporalmente bloqueada por configuracion. "
@@ -1007,7 +1007,7 @@ def _query_productive_db_sql(query: str, *, fecha_desde: str, fecha_hasta: str, 
         )
 
     if os.getenv("PRODUCTIVE_DB_USE_JDBC", "1").strip().lower() in {"1", "true", "yes", "si"}:
-        return _query_productive_db_via_jdbc(query, fecha_desde, fecha_hasta, legajo=legajo)
+        return _query_productive_db_via_jdbc(query, fecha_desde, fecha_hasta, legajo=legajo, raw_sql=raw_sql, timeout_seconds=timeout_seconds)
 
     try:
         import oracledb
@@ -1055,6 +1055,8 @@ def _query_productive_db_sql(query: str, *, fecha_desde: str, fecha_hasta: str, 
 
     connection = oracledb.connect(user=user, password=password, dsn=dsn)
     try:
+        if timeout_seconds is not None:
+            connection.call_timeout = timeout_seconds * 1000
         cursor = connection.cursor()
         bind_values: dict[str, Any] = {}
         if ":fecha_desde" in query:
@@ -2493,7 +2495,7 @@ def _ensure_java_helper_compiled() -> None:
         )
 
 
-def _query_productive_db_via_jdbc(query: str, fecha_desde: str, fecha_hasta: str, legajo: str | None = None) -> list[dict[str, Any]]:
+def _query_productive_db_via_jdbc(query: str, fecha_desde: str, fecha_hasta: str, legajo: str | None = None, *, raw_sql: bool = False, timeout_seconds: int | None = None) -> list[dict[str, Any]]:
     user = os.getenv("PRODUCTIVE_DB_USER", "").strip()
     password = os.getenv("PRODUCTIVE_DB_PASSWORD", "").strip()
     host = os.getenv("PRODUCTIVE_DB_HOST", "").strip()
@@ -2524,7 +2526,9 @@ def _query_productive_db_via_jdbc(query: str, fecha_desde: str, fecha_hasta: str
     jdbc_url = f"jdbc:oracle:thin:@//{host}:{port}/{service_name}"
     classpath = os.pathsep.join([str(JAVA_BUILD_DIR), ojdbc_jar])
     normalized_query = " ".join(query.upper().split())
-    if (
+    if raw_sql:
+        query_key = "raw_sql_env"
+    elif (
         "F810VIAJ" in normalized_query
         and "F080CPSA" in normalized_query
         and "BULTOS_CALCULADOS" in normalized_query
@@ -2806,7 +2810,7 @@ def _query_productive_db_via_jdbc(query: str, fecha_desde: str, fecha_hasta: str
         capture_output=True,
         text=True,
         check=False,
-        timeout=int(os.getenv("PRODUCTIVE_DB_JDBC_TIMEOUT_SECONDS", "300")),
+        timeout=timeout_seconds if timeout_seconds is not None else int(os.getenv("PRODUCTIVE_DB_JDBC_TIMEOUT_SECONDS", "300")),
         env=env,
     )
     if result.returncode != 0:

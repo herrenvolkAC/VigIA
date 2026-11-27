@@ -9,6 +9,7 @@
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
   <title>VigIA - Novedades CD</title>
   <style>
+    .presence-time-filter{display:none}.filters.presence-mode .presence-time-filter{display:block}
     :root{
       --bg:#F2F4F1;--panel:#FFFFFF;--ink:#0E1620;--ink-soft:#5C6773;
       --rule:#D4DBD8;--rule-strong:#A9B4AC;--green:#1F7A4D;--green-soft:#E5F3E9;
@@ -162,6 +163,7 @@
     <div class="header-right">
       <a class="paper-link" href="/tiempos-muertos">TNC</a>
       <a class="paper-link" href="/historia-legajo">Historia</a>
+      <a class="paper-link" id="nomina-agencia-link" href="/nomina-agencia" hidden>Nómina de Agencia</a>
       <div class="user-chip"><div><div class="user-label">Usuario</div><div class="user-value" id="user-label">Validando...</div></div></div>
       <button class="logout-btn" id="logout-btn">Salir</button>
     </div>
@@ -183,6 +185,8 @@
   <section class="filters">
     <div class="field date-filter-field"><label class="label" for="fecha-desde">Desde</label><input class="paper-input" type="date" id="fecha-desde"></div>
     <div class="field date-filter-field"><label class="label" for="fecha-hasta">Hasta</label><input class="paper-input" type="date" id="fecha-hasta"></div>
+    <div class="field presence-time-filter"><label class="label" for="ingreso-teorico-desde">Ingreso teórico desde</label><input class="paper-input" type="time" id="ingreso-teorico-desde"></div>
+    <div class="field presence-time-filter"><label class="label" for="ingreso-teorico-hasta">Ingreso teórico hasta</label><input class="paper-input" type="time" id="ingreso-teorico-hasta"></div>
     <div class="field"><label class="label" for="filter-persona">Legajo / apellido</label><input class="paper-input" id="filter-persona" autocomplete="off" placeholder="Legajo o apellido"></div>
     <button class="filter-toggle" id="toggle-filters">Filtros avanzados</button>
     <button class="primary-cta" id="apply-filters">Aplicar</button>
@@ -465,6 +469,10 @@
   }
   function presenceParams(){
     const p = new URLSearchParams();
+    if ($('fecha-desde').value) p.set('desde', `${$('fecha-desde').value}T00:00`);
+    if ($('fecha-hasta').value) p.set('hasta', `${$('fecha-hasta').value}T23:59`);
+    if ($('ingreso-teorico-desde').value) p.set('ingreso_teorico_desde', $('ingreso-teorico-desde').value);
+    if ($('ingreso-teorico-hasta').value) p.set('ingreso_teorico_hasta', $('ingreso-teorico-hasta').value);
     const persona = $('filter-persona').value;
     if (persona) p.set('persona', persona);
     selectedValues('sector').forEach(value => p.append('sector', value));
@@ -1212,6 +1220,7 @@
   }
   async function loadConfig(){
     const me = await api('/api/auth/me'); if (!me) return;
+    $('nomina-agencia-link').hidden = !me.access?.nomina_agencia;
     state.config = await api('/api/rrhh/config');
     $('user-label').textContent = `${me.display_name || me.username} · ${me.role}`;
     $('folder-path').value = state.config.latest_folder || '';

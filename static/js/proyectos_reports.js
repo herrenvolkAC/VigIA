@@ -11,6 +11,7 @@ window.ProjectReports = (() => {
   const periods=[['past','Semanas anteriores'],['current','Semana actual'],['next','Próxima semana'],['future','Semanas posteriores']];
   const labels={projects:'Proyectos',projectOwners:'Responsable del proyecto',owners:'Responsable de la tarea',states:'Estados',situations:'Situación',periods:'Semanas'};
   let tasks=[],today='',callbacks={},records=[],options={},activeTab='indicators';
+  const ownersApi=window.ProjectOwners;
   const selected={projects:null,projectOwners:null,owners:null,states:null,situations:null,periods:null};
   const matches=(key,value)=>selected[key]===null||selected[key].has(String(value));
   function rebuildRecords(){
@@ -18,7 +19,7 @@ window.ProjectReports = (() => {
     for(const t of tasks){const key=t.parent_id||null;if(!byParent.has(key))byParent.set(key,[]);byParent.get(key).push(t);}
     for(const t of (byParent.get(null)||[]).slice().reverse())stack.push({task:t,root:t,path:t.nombre});
     while(stack.length){const r=stack.pop();records.push(r);for(const task of (byParent.get(r.task.id)||[]).slice().reverse())stack.push({task,root:r.root,path:`${r.path} / ${task.nombre}`});}
-    options={projects:records.filter(r=>!r.task.parent_id).map(r=>[String(r.task.id),r.task.nombre]),projectOwners:[...new Set(records.filter(r=>!r.task.parent_id).map(r=>r.task.responsable))].sort((a,b)=>a.localeCompare(b,'es')).map(v=>[v,v]),owners:[...new Set(tasks.filter(t=>t.parent_id).map(t=>t.responsable))].sort((a,b)=>a.localeCompare(b,'es')).map(v=>[v,v]),states:Object.entries(states),situations:Object.entries(situations),periods};
+    options={projects:records.filter(r=>!r.task.parent_id).map(r=>[String(r.task.id),r.task.nombre]),projectOwners:ownersApi.options(records.filter(r=>!r.task.parent_id).map(r=>r.task)).map(u=>[u.key,u.label]),owners:[...new Set(tasks.filter(t=>t.parent_id).map(t=>t.responsable))].sort((a,b)=>a.localeCompare(b,'es')).map(v=>[v,v]),states:Object.entries(states),situations:Object.entries(situations),periods};
   }
   function selectionLabel(key){return selected[key]===null?'Todos':selected[key].size===0?'Ninguno':`${selected[key].size} seleccionados`;}
   function renderOptions(){
@@ -30,11 +31,12 @@ window.ProjectReports = (() => {
     if(from&&to&&from>to)return [];
     const current=day(today),monday=current-(new Date(current*86400000).getUTCDay()+6)%7;
     return records.filter(({task:t,root,path})=>{
+      if($('report-active-projects-only').checked&&!ownersApi.isActive(root))return false;
       if($('report-level').value==='leaves'&&t.children.length)return false;
       if($('report-level').value==='roots'&&t.parent_id)return false;
-      if(!matches('projects',root.id)||!matches('projectOwners',root.responsable)||!matches('owners',t.parent_id?t.responsable:'')||!matches('states',t.estado)||!matches('situations',t.situacion))return false;
+      if(!matches('projects',root.id)||!ownersApi.list(root).some(u=>matches('projectOwners',u.key))||!matches('owners',t.parent_id?t.responsable:'')||!matches('states',t.estado)||!matches('situations',t.situacion))return false;
       if(from&&t.fin<from||to&&t.inicio>to)return false;
-      if(search&&!`${path} ${root.responsable} ${t.parent_id?t.responsable:''} ${t.descripcion} ${t.ultimo_comentario?.texto||''}`.toLocaleLowerCase('es').includes(search))return false;
+      if(search&&!`${path} ${ownersApi.text(root)} ${t.parent_id?t.responsable:''} ${t.descripcion} ${t.ultimo_comentario?.texto||''}`.toLocaleLowerCase('es').includes(search))return false;
       if(selected.periods!==null){const start=day(t.inicio),end=day(t.fin);if(![...selected.periods].some(p=>p==='past'?start<monday:p==='current'?start<=monday+6&&end>=monday:p==='next'?start<=monday+13&&end>=monday+7:end>=monday+14))return false;}
       return true;
     });
@@ -56,14 +58,16 @@ window.ProjectReports = (() => {
     const groupByProject=$('report-owner-group').value==='project';
     const owners=new Map(),projects=new Map();
     for(const {task:t,root} of rows){
-      const ownerName=groupByProject?root.responsable:t.parent_id?t.responsable:'Proyectos (sin responsable de tarea)';
-      if(!owners.has(ownerName))owners.set(ownerName,{total:0,pendiente:0,en_curso:0,cerrada:0,late:0});
+      const participants=groupByProject?ownersApi.list(root).map(u=>({key:u.key,label:u.username?`${u.nombre} (${u.username})`:u.nombre})):[{key:t.parent_id?t.responsable:'__project__',label:t.parent_id?t.responsable:'Proyectos (sin responsable de tarea)'}];
+      for(const participant of participants){const ownerName=participant.key;
+      if(!owners.has(ownerName))owners.set(ownerName,{name:participant.label,total:0,pendiente:0,en_curso:0,cerrada:0,late:0});
       const owner=owners.get(ownerName);owner.total++;owner[t.estado]++;if(t.situacion==='atrasada')owner.late++;
+      }
       if(!projects.has(root.id))projects.set(root.id,{name:root.nombre,weight:0,actual:0,planned:0});
       const project=projects.get(root.id),weight=Math.max(1,day(t.fin)-day(t.inicio));
       project.weight+=weight;project.actual+=t.avance*weight;project.planned+=t.estimado*weight;
     }
-    const sortedOwners=[...owners].sort((a,b)=>b[1].total-a[1].total||a[0].localeCompare(b[0],'es'));
+    const sortedOwners=[...owners.values()].map(x=>[x.name,x]).sort((a,b)=>b[1].total-a[1].total||a[0].localeCompare(b[0],'es'));
     const maxOwner=Math.max(1,...sortedOwners.map(([,x])=>x.total));
     const ownerBars=total?legend(Object.entries(states))+`<div class="chart-scroll">${sortedOwners.map(([name,x])=>`<div class="chart-owner-row"><div class="chart-owner-name" title="${esc(name)}">${esc(name)}<small>${x.late?`${x.late} con atraso`:'Sin atrasos abiertos'}</small></div><div class="chart-stacked" role="img" aria-label="${esc(name)}: ${x.pendiente} pendientes, ${x.en_curso} en curso, ${x.cerrada} cerrados"><div style="width:${x.total/maxOwner*100}%">${Object.keys(states).map(key=>`<span style="width:${x[key]/x.total*100}%;background:${colors[key]}" title="${esc(name)} · ${states[key]}: ${x[key]}">${x[key]||''}</span>`).join('')}</div></div><strong>${x.total}</strong></div>`).join('')}</div>`:emptyChart();
     const projectBars=total?`<div class="chart-legend"><span><i style="background:#0B5FAE"></i>Estimado</span><span><i style="background:#1F7A4D"></i>Real</span></div><div class="chart-scroll">${[...projects.values()].sort((a,b)=>a.name.localeCompare(b.name,'es')).map(p=>{const expected=p.planned/p.weight,actual=p.actual/p.weight;return `<div class="chart-project-row"><div title="${esc(p.name)}">${esc(p.name)}</div><div class="chart-progress-pair"><div><span class="chart-progress-track"><span style="width:${expected}%;background:#0B5FAE"></span></span><span>${pct(expected)}</span></div><div><span class="chart-progress-track"><span style="width:${actual}%;background:#1F7A4D"></span></span><span>${pct(actual)}</span></div></div></div>`;}).join('')}</div>`:emptyChart();
@@ -74,7 +78,7 @@ window.ProjectReports = (() => {
     $('report-charts').innerHTML=
       panel('Distribución por estado','Proporción de pendientes, en curso y cerrados.',donut(stateEntries,total,'registros'))+
       panel('Situación de los plazos','Distingue atrasos abiertos y cierres fuera de plazo.',donut(situationEntries,total,'registros'))+
-      panel(groupByProject?'Carga por responsable del proyecto':'Carga por responsable de la tarea',groupByProject?'Registros filtrados, agrupados por quien lidera la tarea principal del proyecto.':'Registros filtrados, agrupados por quien ejecuta cada tarea. Los proyectos no tienen responsable de tarea.',ownerBars)+
+      panel(groupByProject?'Carga por responsable del proyecto':'Carga por responsable de la tarea',groupByProject?'Incluye principal y corresponsables. Cada registro aparece para cada responsable; las barras no se suman como proyectos únicos.':'Registros filtrados, agrupados por quien ejecuta cada tarea. Los proyectos no tienen responsable de tarea.',ownerBars)+
       panel('Avance estimado vs. real por proyecto','Promedios ponderados por duración de los registros filtrados. Escala de 0 a 100 %.',projectBars)+
       panel('Carga planificada por semana','Dos semanas anteriores, la actual y cinco futuras. Una tarea se cuenta en cada semana que abarca; las columnas no se suman como tareas únicas.',weekly,true);
   }
@@ -84,21 +88,24 @@ window.ProjectReports = (() => {
     const invalid=$('report-from').value&&$('report-to').value&&$('report-from').value>$('report-to').value;
     $('report-summary').textContent=invalid?'El rango de fechas no es válido: Desde debe ser anterior o igual a Hasta.':`${rows.length} registros · Fechas sobre el período planificado, con coincidencia por superposición · Semanas de lunes a domingo. ${$('report-level').value==='all'?'Incluye resúmenes y subtareas; los conteos corresponden a filas.':'Los conteos corresponden al nivel seleccionado.'}`;
     $('report-summary').classList.toggle('form-error',Boolean(invalid));
+    ProjectSummary.update(rows.map(r=>r.task.id),today);
     renderCharts(rows);
-    $('report-rows').innerHTML=rows.map(({task:t,root,path})=>`<tr><td>${esc(root.nombre)}</td><td><button type="button" class="link-row" data-report-edit="${t.id}">${esc(t.nombre)}</button><small class="report-path">${esc(path)}</small></td><td>${esc(root.responsable)}</td><td>${t.parent_id?esc(t.responsable):'—'}</td><td>${states[t.estado]}</td><td class="${t.situacion==='atrasada'?'late':''}">${situations[t.situacion]||'—'}</td><td>${date(t.inicio)}</td><td>${date(t.fin)}</td><td>${date(t.inicio_real)}</td><td>${date(t.fin_real)}</td><td>${pct(t.estimado)}</td><td>${pct(t.avance)}</td><td>${Number(t.horas).toLocaleString('es-AR')}</td><td class="description-cell">${esc(t.descripcion)}</td><td class="last-comment-cell">${t.ultimo_comentario?`<button type="button" class="comment-preview" data-report-detail="${t.ultimo_comentario.tarea_id}"><small>${esc(new Date(t.ultimo_comentario.created_at.replace(' ','T')+'Z').toLocaleString('es-AR',{timeZone:'America/Argentina/Buenos_Aires'}))} · ${esc(t.ultimo_comentario.usuario)} · ${esc(t.ultimo_comentario.tarea_nombre)}</small><span>${esc(t.ultimo_comentario.texto)}</span></button>`:'—'}</td></tr>`).join('')||'<tr><td colspan="15" class="empty-row">Sin resultados con estos filtros.</td></tr>';
+    $('report-rows').innerHTML=rows.map(({task:t,root,path})=>`<tr><td>${esc(root.nombre)}</td><td><button type="button" class="link-row" data-report-edit="${t.id}">${esc(t.nombre)}</button><small class="report-path">${esc(path)}</small></td><td>${esc(ownersApi.text(root))}</td><td>${t.parent_id?esc(t.responsable):'—'}</td><td>${states[t.estado]}</td><td class="${t.situacion==='atrasada'?'late':''}">${situations[t.situacion]||'—'}</td><td>${date(t.inicio)}</td><td>${date(t.fin)}</td><td>${date(t.inicio_real)}</td><td>${date(t.fin_real)}</td><td>${pct(t.estimado)}</td><td>${pct(t.avance)}</td><td>${Number(t.horas).toLocaleString('es-AR')}</td><td class="description-cell">${esc(t.descripcion)}</td><td class="last-comment-cell">${t.ultimo_comentario?`<button type="button" class="comment-preview" data-report-detail="${t.ultimo_comentario.tarea_id}"><small>${esc(new Date(t.ultimo_comentario.created_at.replace(' ','T')+'Z').toLocaleString('es-AR',{timeZone:'America/Argentina/Buenos_Aires'}))} · ${esc(t.ultimo_comentario.usuario)} · ${esc(t.ultimo_comentario.tarea_nombre)}</small><span>${esc(t.ultimo_comentario.texto)}</span></button>`:'—'}</td></tr>`).join('')||'<tr><td colspan="15" class="empty-row">Sin resultados con estos filtros.</td></tr>';
     for(const key of Object.keys(labels)){const label=$('report-multis').querySelector(`[data-summary="${key}"]`);if(label)label.textContent=selectionLabel(key);}
   }
   function switchTab(name){activeTab=name;for(const tab of ['indicators','grid']){const on=tab===activeTab;$(`report-${tab}`).hidden=!on;$(`report-tab-${tab}`).setAttribute('aria-selected',String(on));$(`report-tab-${tab}`).tabIndex=on?0:-1;}}
   function init(actions){
+    ProjectSummary.init();
     callbacks=actions;$('report-refresh').onclick=()=>callbacks.refresh();
     $('report-multis').onchange=event=>{const key=event.target.dataset.reportFilter;if(!key)return;const chosen=[...$('report-multis').querySelectorAll(`[data-report-filter="${key}"]:checked`)].map(e=>e.value);selected[key]=chosen.length===options[key].length?null:new Set(chosen);render();};
     $('report-multis').onclick=event=>{const button=event.target.closest('[data-all],[data-none]');if(!button)return;const key=button.dataset.all||button.dataset.none;selected[key]=button.dataset.all?null:new Set();renderOptions();render();};
-    for(const id of ['report-level','report-from','report-to','report-owner-group'])$(id).onchange=render;
+    for(const id of ['report-level','report-from','report-to','report-owner-group','report-active-projects-only'])$(id).onchange=render;
     $('report-search').oninput=render;
-    $('report-clear').onclick=()=>{for(const key of Object.keys(selected))selected[key]=null;$('report-from').value='';$('report-to').value='';$('report-search').value='';$('report-level').value='leaves';$('report-owner-group').value='task';renderOptions();render();};
+    $('report-clear').onclick=()=>{for(const key of Object.keys(selected))selected[key]=null;$('report-from').value='';$('report-to').value='';$('report-search').value='';$('report-level').value='leaves';$('report-owner-group').value='task';$('report-active-projects-only').checked=false;renderOptions();render();};
     $('report-upcoming').onclick=()=>{const n=day(today),monday=n-(new Date(n*86400000).getUTCDay()+6)%7;$('report-from').value=new Date(monday*86400000).toISOString().slice(0,10);$('report-to').value='';selected.states=new Set(['pendiente','en_curso']);selected.periods=new Set(['current','next','future']);renderOptions();render();};
-    for(const name of ['indicators','grid']){$(`report-tab-${name}`).onclick=()=>switchTab(name);$(`report-tab-${name}`).onkeydown=event=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(event.key)){event.preventDefault();const next=event.key==='Home'?'indicators':event.key==='End'?'grid':name==='grid'?'indicators':'grid';switchTab(next);$(`report-tab-${next}`).focus();}};}
+    const reportTabs=['indicators','grid'];
+    for(const name of reportTabs){$(`report-tab-${name}`).onclick=()=>switchTab(name);$(`report-tab-${name}`).onkeydown=event=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(event.key)){event.preventDefault();const next=event.key==='Home'?reportTabs[0]:event.key==='End'?reportTabs.at(-1):reportTabs[(reportTabs.indexOf(name)+(event.key==='ArrowRight'?1:reportTabs.length-1))%reportTabs.length];switchTab(next);$(`report-tab-${next}`).focus();}};}
     $('report-rows').onclick=event=>{const edit=event.target.closest('[data-report-edit]'),detail=event.target.closest('[data-report-detail]');if(edit)callbacks.edit(tasks.find(t=>t.id===Number(edit.dataset.reportEdit)));if(detail)callbacks.detail(Number(detail.dataset.reportDetail)).catch(e=>{$('report-summary').textContent=e.message;});};
   }
-  return {init,update(next,date){tasks=next;today=date;rebuildRecords();renderOptions();render();}};
+  return {init,update(next,date){tasks=next;today=date;ProjectSummary.invalidate();rebuildRecords();renderOptions();render();}};
 })();

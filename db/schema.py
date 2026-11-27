@@ -896,6 +896,7 @@ CREATE TABLE IF NOT EXISTS rrhh_sancion_hechos_audit (
 );
 """
 
+
 CREATE_RRHH_SANCIONES = """
 CREATE TABLE IF NOT EXISTS rrhh_sanciones (
     id                      INTEGER PRIMARY KEY AUTOINCREMENT,

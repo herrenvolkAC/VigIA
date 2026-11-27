@@ -3,6 +3,7 @@
   const $ = id => document.getElementById(id);
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const state = {tasks:[], revision:0, collapsed:new Set(), initialized:false, view:'table', busy:false, detailId:null, editRevision:0, detailRevision:0, editVersion:null, inline:null, draft:null};
+  const owners=window.ProjectOwners;
   const names = {pendiente:'Pendiente',en_curso:'En curso',cerrada:'Cerrada'};
   const pct = n => `${Number(n).toLocaleString('es-AR',{maximumFractionDigits:1})} %`;
   const number = n => Number(n).toLocaleString('es-AR',{maximumFractionDigits:2});
@@ -18,6 +19,7 @@
     if(!r.ok) throw new Error(typeof d.detail==='string' ? d.detail : Array.isArray(d.detail)?d.detail.map(e=>e.msg.replace('Value error, ','')).join(' · '):'No se pudo guardar.');
     return d;
   }
+  const projectTeam=window.createProjectTeamEditor(api,state);
   function flattened(){
     const children = new Map();
     for(const t of state.tasks){const key=t.parent_id || null;if(!children.has(key))children.set(key,[]);children.get(key).push(t);}
@@ -25,11 +27,28 @@
     while(stack.length){const row=stack.pop();result.push(row);for(const t of (children.get(row.t.id)||[]).slice().reverse())stack.push({t,depth:row.depth+1,root:row.root});}
     return result;
   }
+  function safePlannerUrl(value){try{const url=new URL(value);return url.protocol==='https:'&&['planner.cloud.microsoft','tasks.office.com','planner.microsoft.com'].includes(url.hostname)&&!url.username&&!url.password&&(!url.port||url.port==='443')?url.href:'';}catch{return '';}}
+  function plannerLink(task){const url=safePlannerUrl(task.planner_url||task.planner_url_proyecto||'');return url?`<a class="ghost-btn planner-open" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${task.planner_url?'Abrir vínculo de esta tarea en Planner':'Abrir vínculo del proyecto en Planner'}">Abrir Planner</a>`:'';}
+  function plannerTarget(value){
+    const result={plan_id:null,task_id:null};
+    try{const url=new URL(value),parts=url.pathname.split('/').filter(Boolean).map(decodeURIComponent),lower=parts.map(p=>p.toLowerCase());
+      const guid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      if(lower.includes('premiumplan')){const plan=parts[lower.indexOf('premiumplan')+1];if(guid.test(plan))result.plan_id=plan.toLowerCase();const task=lower.includes('task')?parts[lower.indexOf('task')+1]:[...url.searchParams].find(([key])=>key.toLowerCase()==='taskid')?.[1];if(task&&guid.test(task))result.task_id=task.toLowerCase();}
+    }catch{}return result;
+  }
+  function updatePlannerLink(){
+    const input=$('task-planner-url'),raw=input.value.trim(),url=safePlannerUrl(raw);input.setCustomValidity(raw&&!url?'Ingresá un vínculo HTTPS válido de Microsoft Planner.':'');
+    const link=$('task-planner-open');link.hidden=!url;if(url)link.href=url;else link.removeAttribute('href');
+    const target=plannerTarget(url);
+    $('task-planner-hint').textContent=!raw?'Usá “Copiar vínculo a la tarea” en Planner y pegalo aquí. VigIA identifica el plan y la tarea automáticamente.':!url?'El vínculo debe pertenecer a Microsoft Planner.':target.task_id?`Tarea reconocida automáticamente · ID: ${target.task_id}`:'Este enlace abre el plan, pero no identifica una tarea. Usá “Copiar vínculo a la tarea” para asociarla.';
+    $('task-planner-hint').title=target.plan_id?`Plan de Planner: ${target.plan_id}`:'';
+  }
+  $('task-planner-url').oninput=updatePlannerLink;
   function editCell(task,field,html,cls=''){
     const derived=task.children.length&&['inicio','fin','fin_real','avance'].includes(field);
     return `<td class="${cls} ${derived?'derived':'editable'}" ${derived?'title="Calculado desde subtareas"':`data-field="${field}" tabindex="0" title="Doble clic o Enter para editar"`}>${html}</td>`;
   }
-  function taskPayload(task){return {revision:state.revision,version:task.version,parent_id:task.parent_id,nombre:task.nombre,responsable:task.responsable,inicio:task.inicio,fin:task.fin,inicio_real:task.inicio_real||null,fin_real:task.fin_real||null,avance:task.avance,estado:task.estado,descripcion:task.descripcion||''};}
+  function taskPayload(task){return {revision:state.revision,version:task.version,parent_id:task.parent_id,nombre:task.nombre,responsable:task.responsable,responsable_usuario:task.responsable_usuario||null,corresponsables:(task.corresponsables||[]).map(u=>u.username),inicio:task.inicio,fin:task.fin,inicio_real:task.inicio_real||null,fin_real:task.fin_real||null,avance:task.avance,estado:task.estado,descripcion:task.descripcion||'',planner_url:task.planner_url||''};}
   function render(){
     if(state.inline||state.draft){message('Guardá o cancelá la edición de la línea antes de cambiar los filtros.',true);return;}
     const roots=state.tasks.filter(t=>!t.parent_id), selected=$('project-filter').value;
@@ -39,33 +58,43 @@
     $('owner-filter').innerHTML='<option value="">Todos</option>'+[...new Set(state.tasks.filter(t=>t.parent_id).map(t=>t.responsable))].sort((a,b)=>a.localeCompare(b,'es')).map(name=>`<option value="${esc(name)}">${esc(name)}</option>`).join('');
     $('owner-filter').value=owner;
     const projectOwner=$('project-owner-filter').value;
-    $('project-owner-filter').innerHTML='<option value="">Todos</option>'+[...new Set(roots.map(t=>t.responsable))].sort((a,b)=>a.localeCompare(b,'es')).map(name=>`<option value="${esc(name)}">${esc(name)}</option>`).join('');
+    $('project-owner-filter').innerHTML='<option value="">Todos</option>'+owners.options(roots).map(u=>`<option value="${esc(u.key)}">${esc(u.label)}</option>`).join('');
     $('project-owner-filter').value=projectOwner;
-    const leaves=state.tasks.filter(t=>!t.children.length);
-    $('k-projects').textContent=roots.length;$('k-tasks').textContent=leaves.length;
+    const activeOnly=$('active-projects-only').checked;
+    const allowedProjects=new Set(roots.filter(t=>!activeOnly||owners.isActive(t)).map(t=>t.id));
+    const flat=flattened().filter(r=>allowedProjects.has(r.root));
+    const included=new Set(flat.map(r=>r.t.id));
+    const leaves=state.tasks.filter(t=>included.has(t.id)&&!t.children.length);
+    $('k-projects').textContent=allowedProjects.size;$('k-tasks').textContent=leaves.length;
     $('k-late').textContent=leaves.filter(t=>t.situacion==='atrasada').length;
     $('k-closed').textContent=leaves.filter(t=>t.avance===100).length;
-    const search=$('search').value.trim().toLocaleLowerCase('es'), flat=flattened(), visible=new Set();
+    const search=$('search').value.trim().toLocaleLowerCase('es'), visible=new Set();
     const byId=new Map(state.tasks.map(t=>[t.id,t]));
     const filtering=Boolean(search||owner||projectOwner);
-    if(filtering)for(const {t,root} of flat){if(selected&&String(root)!==selected)continue;if((!owner||(t.parent_id&&t.responsable===owner))&&(!projectOwner||byId.get(root)?.responsable===projectOwner)&&`${t.nombre} ${t.responsable} ${byId.get(root)?.responsable||''}`.toLocaleLowerCase('es').includes(search)){let cur=t;while(cur){visible.add(cur.id);cur=byId.get(cur.parent_id);}}}
+    if(filtering)for(const {t,root} of flat){if(selected&&String(root)!==selected)continue;if((!owner||(t.parent_id&&t.responsable===owner))&&(!projectOwner||owners.list(byId.get(root)).some(u=>u.key===projectOwner))&&`${t.nombre} ${t.responsable} ${owners.text(byId.get(root))}`.toLocaleLowerCase('es').includes(search)){let cur=t;while(cur){visible.add(cur.id);cur=byId.get(cur.parent_id);}}}
+    // Abrir coincidencias solo al cambiar el filtro; luego respetar los controles del árbol.
+    const treeFilterKey=JSON.stringify([selected,search,owner,projectOwner,activeOnly]);
+    if(state.treeFilterKey!==treeFilterKey){
+      if(filtering)for(const id of visible)state.collapsed.delete(id);
+      state.treeFilterKey=treeFilterKey;
+    }
     let hiddenDepth=null;
     const displayRows=flat.filter(({t,depth,root})=>{
       if(selected&&String(root)!==selected)return false;
-      if(filtering)return visible.has(t.id);
+      if(filtering&&!visible.has(t.id))return false;
       if(hiddenDepth!==null&&depth>hiddenDepth)return false;
       hiddenDepth=null;if(state.collapsed.has(t.id))hiddenDepth=depth;return true;
     });
     $('tasks').innerHTML=displayRows.map(({t,depth})=>{
       const delta=t.avance-t.estimado, diff=Math.abs(delta)<0.05?0:delta;
       return `<tr data-task-id="${t.id}" class="${t.children.length?'summary-row':''}">
-        <td class="task-name editable" data-field="nombre" tabindex="0" title="Doble clic para editar"><div class="task-title" style="padding-left:${depth*22}px">${t.children.length?`<button class="tree-toggle" data-action="toggle" data-id="${t.id}" aria-label="${state.collapsed.has(t.id)?'Expandir':'Contraer'} ${esc(t.nombre)}" aria-expanded="${filtering?true:!state.collapsed.has(t.id)}">${state.collapsed.has(t.id)&&!filtering?'▸':'▾'}</button>`:'<span class="tree-spacer"></span>'}<span class="task-label">${esc(t.nombre)}</span></div></td>
-        ${t.parent_id?`<td title="Asignado en la tarea principal del proyecto">${esc(t.responsable_proyecto)}</td>`:editCell(t,'responsable',esc(t.responsable))}${t.parent_id?editCell(t,'responsable',esc(t.responsable)):'<td class="plan-note">—</td>'}${editCell(t,'inicio',dateLabel(t.inicio),'mono')}${editCell(t,'fin',dateLabel(t.fin),'mono')}
+        <td class="task-name editable" data-field="nombre" tabindex="0" title="Doble clic para editar"><div class="task-title" style="padding-left:${depth*22}px">${t.children.length?`<button class="tree-toggle" data-action="toggle" data-id="${t.id}" aria-label="${state.collapsed.has(t.id)?'Expandir':'Contraer'} ${esc(t.nombre)}" aria-expanded="${!state.collapsed.has(t.id)}">${state.collapsed.has(t.id)?'▸':'▾'}</button>`:'<span class="tree-spacer"></span>'}<span class="task-label">${esc(t.nombre)}</span></div></td>
+        ${t.parent_id?`<td title="Asignado en la tarea principal del proyecto">${esc(owners.text(t))}</td>`:editCell(t,'responsable',esc(owners.text(t)))}${t.parent_id?editCell(t,'responsable',esc(t.responsable)):'<td class="plan-note">—</td>'}${editCell(t,'inicio',dateLabel(t.inicio),'mono')}${editCell(t,'fin',dateLabel(t.fin),'mono')}
         ${editCell(t,'inicio_real',dateLabel(t.inicio_real),'mono')}${editCell(t,'fin_real',dateLabel(t.fin_real),'mono')}
         <td class="progress-cell estimated">${pct(t.estimado)}<progress max="100" value="${t.estimado}" aria-label="Avance estimado"></progress></td>${editCell(t,'avance',`${pct(t.avance)}<progress max="100" value="${t.avance}" aria-label="Avance real"></progress>`,'progress-cell')}
         <td class="${diff<0?'late':diff>0?'ahead':''}">${diff>0?'+':''}${number(diff)} pp</td>${editCell(t,'estado',`<span class="state ${t.estado==='cerrada'?'ok':t.situacion==='atrasada'?'bad':'info'}">${t.situacion==='atrasada'?'Atrasada':names[t.estado]}</span>${t.situacion==='cerrada_fuera_plazo'?'<small class="late">Fuera de plazo</small>':''}`)}<td class="mono">${number(t.horas)} h</td>
-        <td><div class="task-actions"><button class="ghost-btn" data-action="edit" data-id="${t.id}">Detalle</button><button class="ghost-btn" data-action="add" data-id="${t.id}">+ Subtarea</button><button class="ghost-btn" data-action="detail" data-id="${t.id}">Comentarios / Horas</button></div></td>${editCell(t,'descripcion',`<span class="grid-description" title="${esc(t.descripcion||'')}">${esc(t.descripcion)||'—'}</span>`,'description-cell')}<td class="last-comment-cell">${latestComment(t)}</td></tr>`;
-    }).join('')||'<tr><td colspan="15" class="empty-row">Sin tareas para mostrar. Creá un proyecto para comenzar.</td></tr>';
+        <td><div class="task-actions">${plannerLink(t)}<button class="ghost-btn" data-action="edit" data-id="${t.id}">Detalle</button><button class="ghost-btn" data-action="add" data-id="${t.id}">+ Subtarea</button><button class="ghost-btn" data-action="detail" data-id="${t.id}">Comentarios / Horas</button>${t.parent_id?`<button class="ghost-btn" data-action="delete" data-id="${t.id}" aria-label="Eliminar subtarea ${esc(t.nombre)}">Eliminar</button>`:''}</div></td>${editCell(t,'descripcion',`<span class="grid-description" title="${esc(t.descripcion||'')}">${esc(t.descripcion)||'—'}</span>`,'description-cell')}<td class="last-comment-cell">${latestComment(t)}</td></tr>`;
+    }).join('')||'<tr><td colspan="15" class="empty-row">Sin tareas para mostrar con estos filtros.</td></tr>';
     state.displayRows=displayRows;state.filtering=filtering;
     renderGantt(displayRows,filtering);
     ProjectReports.update(state.tasks,state.today);
@@ -94,12 +123,12 @@
     const gridImage=`linear-gradient(to right,${boundaries.flatMap(x=>[`transparent ${x}%`,`var(--rule) ${x}%`,`var(--rule) calc(${x}% + 1px)`,`transparent calc(${x}% + 1px)`]).join(',')})`;
     $('gantt').innerHTML=`<div class="gantt-chart" style="--timeline-width:${width}px;--grid-size:${gridSize}%;--gantt-grid:${gridImage}"><div class="gantt-row gantt-axis"><div class="gantt-name">Tarea / Responsables</div><div class="gantt-track">${ticks}${todayLine}</div></div>`+rows.map(({t,depth})=>{
       const left=position(dayNumber(t.inicio)),barWidth=(dayNumber(t.fin)-dayNumber(t.inicio)+1)/days*100;
-      const label=`${t.nombre} · Proyecto: ${t.responsable_proyecto} · Tarea: ${t.responsable_tarea||'—'} · Plan: ${dateLabel(t.inicio)} a ${dateLabel(t.fin)} · Fechas reales: ${dateLabel(t.inicio_real)} a ${dateLabel(t.fin_real)} · Real ${pct(t.avance)} · Estimado ${pct(t.estimado)}`;
+      const label=`${t.nombre} · Proyecto: ${owners.text(t)} · Tarea: ${t.responsable_tarea||'—'} · Plan: ${dateLabel(t.inicio)} a ${dateLabel(t.fin)} · Fechas reales: ${dateLabel(t.inicio_real)} a ${dateLabel(t.fin_real)} · Real ${pct(t.avance)} · Estimado ${pct(t.estimado)}`;
       const realBar=t.inicio_real?`<span class="gantt-actual-period" style="left:${position(dayNumber(t.inicio_real))}%;width:${Math.max(1,dayNumber(t.fin_real||state.today)-dayNumber(t.inicio_real)+1)/days*100}%" title="Fechas reales: ${dateLabel(t.inicio_real)} a ${dateLabel(t.fin_real)||'en curso'}"></span>`:'';
-      return `<div class="gantt-row ${t.children.length?'gantt-summary':''}"><div class="gantt-name" style="padding-left:${8+Math.min(depth,8)*15}px">${t.children.length?`<button type="button" class="tree-toggle" data-action="toggle" data-id="${t.id}" aria-label="Expandir o contraer ${esc(t.nombre)}" aria-expanded="${filtering||!state.collapsed.has(t.id)}">${!filtering&&state.collapsed.has(t.id)?'▸':'▾'}</button>`:'<span class="tree-spacer"></span>'}<button class="link-row" type="button" data-action="edit" data-id="${t.id}" title="${esc(label)}">${esc(t.nombre)}<small>Proyecto: ${esc(t.responsable_proyecto)}${t.parent_id?` · Tarea: ${esc(t.responsable)}`:''}</small></button></div><div class="gantt-track">${todayLine}${realBar}<button type="button" class="gantt-bar" data-action="edit" data-id="${t.id}" style="left:${left}%;width:${barWidth}%" title="${esc(label)}" aria-label="${esc(label)}"><span class="gantt-real" style="width:${t.avance}%"></span><span class="gantt-expected" style="left:${t.estimado}%"></span><span class="gantt-percent">${pct(t.avance)}</span></button></div></div>`;
+      return `<div class="gantt-row ${t.children.length?'gantt-summary':''}"><div class="gantt-name" style="padding-left:${8+Math.min(depth,8)*15}px">${t.children.length?`<button type="button" class="tree-toggle" data-action="toggle" data-id="${t.id}" aria-label="Expandir o contraer ${esc(t.nombre)}" aria-expanded="${!state.collapsed.has(t.id)}">${state.collapsed.has(t.id)?'▸':'▾'}</button>`:'<span class="tree-spacer"></span>'}<button class="link-row" type="button" data-action="edit" data-id="${t.id}" title="${esc(label)}">${esc(t.nombre)}<small>Proyecto: ${esc(owners.text(t))}${t.parent_id?` · Tarea: ${esc(t.responsable)}`:''}</small></button></div><div class="gantt-track">${todayLine}${realBar}<button type="button" class="gantt-bar" data-action="edit" data-id="${t.id}" style="left:${left}%;width:${barWidth}%" title="${esc(label)}" aria-label="${esc(label)}"><span class="gantt-real" style="width:${t.avance}%"></span><span class="gantt-expected" style="left:${t.estimado}%"></span><span class="gantt-percent">${pct(t.avance)}</span></button></div></div>`;
     }).join('')+'</div>';
   }
-  async function load(){if(state.inline||state.draft){message('Guardá o cancelá la edición de la línea antes de actualizar.',true);return;}const d=await api();state.tasks=d.tareas;if(!state.initialized){state.collapsed=new Set(state.tasks.filter(t=>t.children.length).map(t=>t.id));state.initialized=true;}state.revision=d.revision;state.today=d.hoy;state.userName=d.nombre_usuario||d.usuario;$('user-label').textContent=d.usuario;$('plan-date').textContent=`Al ${dateLabel(d.hoy)} · Días corridos`;render();message('Plan actualizado. Todos los integrantes habilitados pueden editar.');}
+  async function load(){if(state.inline||state.draft){message('Guardá o cancelá la edición de la línea antes de actualizar.',true);return;}const d=await api();await projectTeam.load();state.tasks=d.tareas;if(!state.initialized){state.collapsed=new Set(state.tasks.filter(t=>t.children.length).map(t=>t.id));state.initialized=true;}state.revision=d.revision;state.today=d.hoy;state.userName=d.nombre_usuario||d.usuario;state.username=d.usuario;$('user-label').textContent=d.usuario;$('plan-date').textContent=`Al ${dateLabel(d.hoy)} · Días corridos`;render();message('Plan actualizado. Todos los integrantes habilitados pueden editar.');}
   const calendar={year:0,month:0,mode:'start'};
   function calendarDate(year,month,day){return `${String(year).padStart(4,'0')}-${String(month+1).padStart(2,'0')}-${String(day).padStart(2,'0')}`;}
   function showCalendarMonth(value){const [year,month]=value.split('-').map(Number);calendar.year=year;calendar.month=month-1;renderCalendar();}
@@ -130,7 +159,7 @@
   function openEditor(task=null,parentId=null){
     if(state.inline||state.draft){message('Guardá o cancelá la edición de la línea actual.',true);return;}
     state.editRevision=state.revision;state.editVersion=task?.version??null;
-    $('task-form').reset();$('editor-error').textContent='';$('task-id').value=task?.id||'';
+    $('task-form').reset();$('task-planner-url').value=task?.planner_url||'';updatePlannerLink();$('editor-error').textContent='';$('task-id').value=task?.id||'';
     $('editor-title').textContent=task?'Editar tarea':parentId?'Nueva subtarea':'Nuevo proyecto';
     const excluded=new Set(task?[task.id]:[]);
     for(const {t} of flattened())if(excluded.has(t.parent_id))excluded.add(t.id);
@@ -150,16 +179,17 @@
     $('task-real-start').disabled=false;
     $('task-real-start').title=summary?'Editable para cargas históricas. Dejar vacío para calcular desde las subtareas.':'Fecha de inicio real, editable.';
     calendar.mode='start';showCalendarMonth($('task-start').value);
-    updateDescriptionRequirement();updateOwnerContext();
+    projectTeam.open(task);updateDescriptionRequirement();updateOwnerContext();
     $('editor').showModal();$('task-name').focus();
   }
   function updateOwnerContext(){
     const parentId=Number($('task-parent').value)||null;
-    $('task-owner-label').textContent=parentId?'Responsable de la tarea':'Responsable del proyecto';
+    $('task-owner-label').textContent=parentId?'Responsable de la tarea':'Responsable principal del proyecto';
+    projectTeam.context(Boolean(parentId));
     $('task-project-owner-note').hidden=!parentId;
     let root=state.tasks.find(t=>t.id===parentId);const seen=new Set();
     while(root?.parent_id&&!seen.has(root.id)){seen.add(root.id);root=state.tasks.find(t=>t.id===root.parent_id);}
-    $('task-project-owner-note').textContent=parentId?`Responsable del proyecto: ${root?.responsable||'—'} (se modifica en la tarea principal).`:'';
+    $('task-project-owner-note').textContent=parentId?`Responsable del proyecto: ${owners.text(root)||'—'} (se modifica en la tarea principal).`:'';
   }
   function updateDescriptionRequirement(){
     const task=state.tasks.find(t=>t.id===Number($('task-id').value));
@@ -173,22 +203,25 @@
   async function mutate(button, action, errorId){if(state.busy)return;state.busy=true;button.disabled=true;$(errorId).textContent='';try{await action();}catch(e){$(errorId).textContent=e.message;}finally{state.busy=false;button.disabled=false;}}
   $('task-form').onsubmit=ev=>{ev.preventDefault();mutate(ev.submitter,async()=>{
     const id=Number($('task-id').value)||null;
-    const data={revision:state.editRevision,version:state.editVersion,parent_id:Number($('task-parent').value)||null,nombre:$('task-name').value,responsable:$('task-owner').value,inicio:$('task-start').value,fin:$('task-end').value,inicio_real:$('task-real-start').value||null,fin_real:$('task-real-end').value||null,avance:Number($('task-progress').value),estado:$('task-status').value,descripcion:$('task-description').value};
+    const data={revision:state.editRevision,version:state.editVersion,parent_id:Number($('task-parent').value)||null,nombre:$('task-name').value,responsable:$('task-owner').value,inicio:$('task-start').value,fin:$('task-end').value,inicio_real:$('task-real-start').value||null,fin_real:$('task-real-end').value||null,avance:Number($('task-progress').value),estado:$('task-status').value,descripcion:$('task-description').value,planner_url:$('task-planner-url').value.trim()};
+    Object.assign(data,projectTeam.payload(Boolean(data.parent_id)));
     const task=state.tasks.find(t=>t.id===id);
     if(task?.children.length&&data.estado==='cerrada'&&task.avance<100&&!confirm('Cerrar esta tarea llevará todas sus subtareas al 100 %. ¿Continuar?'))return;
     await api(id?`/${id}`:'',{method:id?'PUT':'POST',body:JSON.stringify(data)});$('editor').close();await load();
   },'editor-error');};
   function historyText(row){
     const before=JSON.parse(row.antes||'{}'),after=JSON.parse(row.despues||'{}');
-    const labels={nombre:'Nombre',responsable:'Responsable',inicio:'Inicio planificado',fin:'Fin planificado',inicio_real:'Inicio real',fin_real:'Fin real',avance:'Avance real',estado:'Estado',parent_id:'Tarea madre',descripcion:'Descripción',fecha:'Fecha',cantidad:'Horas',comentario:'Comentario',texto:'Comentario'};
-    return Object.keys(after).filter(k=>labels[k]&&before[k]!==after[k]).map(k=>`${labels[k]}: ${before[k]??'—'} → ${after[k]??'—'}`).join('\n')||'Sin cambios de campos.';
+    if(row.accion==='eliminar')return `Subtarea eliminada: ${before.nombre||row.nombre}. Sus registros se conservan en el historial.`;
+    const labels={nombre:'Nombre',responsable:'Responsable',inicio:'Inicio planificado',fin:'Fin planificado',inicio_real:'Inicio real',fin_real:'Fin real',avance:'Avance real',estado:'Estado',parent_id:'Tarea madre',descripcion:'Descripción',planner_url:'Vínculo a Planner',responsable_usuario:'Cuenta del responsable principal',corresponsables:'Corresponsables',fecha:'Fecha',cantidad:'Horas',comentario:'Comentario',texto:'Comentario'};
+    const display=(k,v)=>k==='corresponsables'?(v||[]).map(u=>`${u.nombre} (${u.username})`).join(', ')||'—':v??'—';
+    return Object.keys(after).filter(k=>labels[k]&&JSON.stringify(before[k])!==JSON.stringify(after[k])).map(k=>`${labels[k]}: ${display(k,before[k])} → ${display(k,after[k])}`).join('\n')||'Sin cambios de campos.';
   }
   async function openDetail(id){
     const d=await api(`/${id}/detalle`);if(state.detailId!==id){$('comment-form').reset();$('comment-text').setCustomValidity('');}state.detailId=id;state.detailRevision=state.revision;
     $('detail-title').textContent=state.tasks.find(t=>t.id===id)?.nombre||'Detalle';$('comment-error').textContent='';$('hours-date').value=state.today;$('hours-error').textContent='';
     $('hours-list').innerHTML=d.horas.map(h=>`<div class="trace-entry"><small>${dateLabel(h.fecha)} · ${esc(h.usuario)} · ${esc(h.nombre)}</small><strong>${number(h.cantidad)} h</strong> ${esc(h.comentario)}</div>`).join('')||'<p class="plan-note">Sin horas registradas.</p>';
     $('comments-list').innerHTML=(d.comentarios||[]).map(c=>`<div class="trace-entry comment-entry"><small>${esc(dateTime(c.created_at))} · ${esc(c.usuario)}</small><div>${esc(c.texto)}</div></div>`).join('')||'<p class="plan-note">Sin comentarios registrados.</p>';
-    const actions={agregar_comentario:'Comentario agregado',crear:'Creación',editar:'Edición',cerrar_desde_madre:'Cierre desde tarea madre',cargar_horas:'Carga de horas'};
+    const actions={eliminar:'Eliminación de subtarea',recalcular_tras_eliminar:'Recálculo tras eliminar última subtarea',agregar_comentario:'Comentario agregado',crear:'Creación',editar:'Edición',cerrar_desde_madre:'Cierre desde tarea madre',cargar_horas:'Carga de horas'};
     $('history-list').innerHTML=d.historial.map(h=>`<div class="trace-entry"><small>${esc(h.created_at)} UTC · ${esc(h.usuario)} · ${esc(h.nombre)}</small><strong>${actions[h.accion]||esc(h.accion)}</strong><pre>${esc(historyText(h))}</pre></div>`).join('')||'<p class="plan-note">Sin cambios registrados.</p>';
     if(!$('detail').open)$('detail').showModal();
   }
@@ -205,6 +238,7 @@
     if(state.inline||state.draft){message('Guardá o cancelá la edición de la línea actual.',true);return;}
     const task=state.tasks.find(t=>t.id===Number(cell.closest('[data-task-id]')?.dataset.taskId));if(!task)return;
     const field=cell.dataset.field,html=cell.innerHTML,value=task[field]??'';
+    if(field==='responsable'&&!task.parent_id){openEditor(task);return;}
     state.inline={cell,html,task:structuredClone(task),field};
     const type=field==='avance'?'number':['inicio','fin','inicio_real','fin_real'].includes(field)?'date':'text';
     const input=field==='descripcion'?`<textarea class="inline-value" maxlength="5000" rows="4" ${needsDescription(task)?'required':''}>${esc(value)}</textarea>`:field==='estado'?`<select class="inline-value">${Object.entries(names).map(([v,n])=>`<option value="${v}" ${v===value?'selected':''}>${n}</option>`).join('')}</select>`:`<input class="inline-value" type="${type}" value="${esc(value)}" ${field==='avance'?'min="0" max="100" step="0.1"':type==='text'?`maxlength="${field==='nombre'?240:120}" autocomplete="off"`:field.endsWith('_real')?`max="${state.today}"`:''}>`;
@@ -238,7 +272,7 @@
     const start=previous?.fin||parent.inicio;
     const row=document.createElement('tr');row.className='draft-row';
     const inp=(field,type,value,extra='')=>`<input data-draft-field="${field}" type="${type}" value="${esc(value)}" ${extra}>`;
-    row.innerHTML=`<td>${inp('nombre','text','','required maxlength="240" autocomplete="off" placeholder="Nombre de la nueva subtarea"')}</td><td>${esc(parent.responsable_proyecto||parent.responsable)}</td><td>${inp('responsable','text',parent.responsable||state.userName,'required maxlength="120"')}</td><td>${inp('inicio','date',start,'required')}</td><td>${inp('fin','date',parent.fin>=start?parent.fin:start,'required')}</td><td>${inp('inicio_real','date','',`max="${state.today}"`)}</td><td>${inp('fin_real','date','',`max="${state.today}"`)}</td><td>Automático</td><td>${inp('avance','number','0','min="0" max="100" step="0.1" required')}</td><td>Automático</td><td><select data-draft-field="estado">${Object.entries(names).map(([v,n])=>`<option value="${v}">${n}</option>`).join('')}</select></td><td>0 h</td><td><div class="task-actions"><button type="button" class="primary-btn" data-draft="save">Guardar</button><button type="button" class="ghost-btn" data-draft="cancel">Cancelar</button></div></td><td>${inp('descripcion','text','','maxlength="5000" placeholder="Descripción opcional"')}</td><td>—</td>`;
+    row.innerHTML=`<td>${inp('nombre','text','','required maxlength="240" autocomplete="off" placeholder="Nombre de la nueva subtarea"')}</td><td>${esc(owners.text(parent))}</td><td>${inp('responsable','text',parent.responsable||state.userName,'required maxlength="120"')}</td><td>${inp('inicio','date',start,'required')}</td><td>${inp('fin','date',parent.fin>=start?parent.fin:start,'required')}</td><td>${inp('inicio_real','date','',`max="${state.today}"`)}</td><td>${inp('fin_real','date','',`max="${state.today}"`)}</td><td>Automático</td><td>${inp('avance','number','0','min="0" max="100" step="0.1" required')}</td><td>Automático</td><td><select data-draft-field="estado">${Object.entries(names).map(([v,n])=>`<option value="${v}">${n}</option>`).join('')}</select></td><td>0 h</td><td><div class="task-actions"><button type="button" class="primary-btn" data-draft="save">Guardar</button><button type="button" class="ghost-btn" data-draft="cancel">Cancelar</button></div></td><td>${inp('descripcion','text','','maxlength="5000" placeholder="Descripción opcional"')}</td><td>—</td>`;
     // La línea aparece justo debajo de su madre; al guardar ocupa su orden definitivo.
     parentRow.after(row);state.draft={row,parent:structuredClone(parent)};
     row.querySelector('input').focus();row.scrollIntoView({block:'nearest'});
@@ -263,7 +297,19 @@
   }
   $('tasks').ondblclick=ev=>{if(!ev.target.closest('button,input,select,textarea'))beginInline(ev.target.closest('td[data-field]'));};
   $('tasks').onkeydown=ev=>{if(ev.key==='Enter'&&ev.target.matches('td[data-field]')){ev.preventDefault();beginInline(ev.target);}};
-  function taskClick(ev){const inline=ev.target.closest('[data-inline]');if(inline){inline.dataset.inline==='save'?saveInline():clearLineEdit();return;}const draft=ev.target.closest('[data-draft]');if(draft){draft.dataset.draft==='save'?saveDraft():clearLineEdit();return;}const b=ev.target.closest('[data-action]');if(!b)return;if(state.busy)return;if(state.inline||state.draft){message('Guardá o cancelá la edición de la línea actual.',true);return;}const id=Number(b.dataset.id),task=state.tasks.find(t=>t.id===id);if(b.dataset.action==='toggle'){state.collapsed.has(id)?state.collapsed.delete(id):state.collapsed.add(id);render();}else if(b.dataset.action==='edit')openEditor(task);else if(b.dataset.action==='add')quickAdd(task);else openDetail(id).catch(e=>message(e.message,true));}
+  async function deleteSubtask(task){
+    if(!task?.parent_id)return;
+    const branch=[task.id];
+    for(const id of branch)for(const child of state.tasks)if(child.parent_id===id)branch.push(child.id);
+    const extra=branch.length>1?` También se eliminarán sus ${branch.length-1} subtareas, aunque estén ocultas por filtros o contraídas.`:'';
+    if(!window.confirm(`¿Eliminar la subtarea "${task.nombre}"?${extra} Se recalculará el proyecto. Sus comentarios, horas e historial se conservarán como registro de la eliminación.`))return;
+    state.busy=true;
+    try{
+      const result=await api(`/${task.id}`,{method:'DELETE',body:JSON.stringify({version:task.version,incluir_subtareas:branch.length>1})});
+      await load();message(`Se eliminaron ${result.eliminadas} ${result.eliminadas===1?'subtarea':'subtareas'}.`);
+    }catch(e){message(e.message,true);}finally{state.busy=false;}
+  }
+  function taskClick(ev){const inline=ev.target.closest('[data-inline]');if(inline){inline.dataset.inline==='save'?saveInline():clearLineEdit();return;}const draft=ev.target.closest('[data-draft]');if(draft){draft.dataset.draft==='save'?saveDraft():clearLineEdit();return;}const b=ev.target.closest('[data-action]');if(!b)return;if(state.busy)return;if(state.inline||state.draft){message('Guardá o cancelá la edición de la línea actual.',true);return;}const id=Number(b.dataset.id),task=state.tasks.find(t=>t.id===id);if(b.dataset.action==='toggle'){state.collapsed.has(id)?state.collapsed.delete(id):state.collapsed.add(id);render();}else if(b.dataset.action==='edit')openEditor(task);else if(b.dataset.action==='add')quickAdd(task);else if(b.dataset.action==='delete')deleteSubtask(task);else openDetail(id).catch(e=>message(e.message,true));}
   $('tasks').onclick=taskClick;$('gantt').onclick=taskClick;
   ProjectReports.init({edit:openEditor,detail:openDetail,refresh:()=>load().catch(e=>message(e.message,true))});
   $('gantt-scale').onchange=()=>renderGantt(state.displayRows||[],state.filtering);
@@ -274,7 +320,7 @@
   }
   for(const view of views){$(`tab-${view}`).onclick=()=>setView(view);$(`tab-${view}`).onkeydown=ev=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(ev.key)){ev.preventDefault();const target=ev.key==='Home'?views[0]:ev.key==='End'?views[views.length-1]:views[(views.indexOf(view)+(ev.key==='ArrowRight'?1:views.length-1))%views.length];setView(target);$(`tab-${target}`).focus();}};}
   document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>$(b.dataset.close).close());
-  $('new-project').onclick=()=>openEditor();$('refresh').onclick=()=>load().catch(e=>message(e.message,true));$('search').oninput=render;$('project-filter').onchange=render;$('owner-filter').onchange=render;$('project-owner-filter').onchange=render;
+  $('new-project').onclick=()=>openEditor();$('refresh').onclick=()=>load().catch(e=>message(e.message,true));$('search').oninput=render;$('project-filter').onchange=render;$('owner-filter').onchange=render;$('project-owner-filter').onchange=render;$('active-projects-only').onchange=render;
   $('expand').onclick=()=>{state.collapsed.clear();render();};$('collapse').onclick=()=>{state.collapsed=new Set(state.tasks.filter(t=>t.children.length).map(t=>t.id));render();};
   setInterval(()=>{
     const today=new Date(Date.now()-3*60*60*1000).toISOString().slice(0,10);

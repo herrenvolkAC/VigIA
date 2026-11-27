@@ -26,6 +26,7 @@ from db.daily_operativa import init_daily_db
 from db.panol_insumos import init_panol_db
 from db.plantel_optimo import init_plantel_optimo_db
 from routers.auth_local import current_auth, ensure_bootstrap_admin, router as auth_router, user_has_module_access
+from routers.nomina_agencia import router as nomina_agencia_router
 from routers.checklist_tareas import router as checklist_tareas_router
 from routers.ai import router as ai_router
 from routers.data import router as data_router
@@ -48,6 +49,8 @@ from routers.historia_legajo import (
 )
 from routers.rrhh_novedades import (
     router as rrhh_novedades_router,
+    control_presencia_router,
+    init_ausencias_gestion_db,
     start_rrhh_folder_monitor,
     start_rrhh_oracle_activity_scheduler,
     stop_rrhh_folder_monitor,
@@ -75,6 +78,7 @@ from routers.torre_control import router as torre_control_router
 from routers.picking_parquet import router as picking_parquet_router
 from db.torre_control import init_torre_control_db
 from routers.websocket import router as websocket_router
+from routers.radar_tech import router as radar_tech_router
 from utils.db_backup import start_db_backup_scheduler, stop_db_backup_scheduler
 from utils.tnc_scheduler import start_tnc_scheduler, stop_tnc_scheduler
 from utils.usage_log import cleanup_old_usage_logs, ensure_usage_events_schema, request_action, write_usage_event, write_usage_log
@@ -117,6 +121,7 @@ async def lifespan(app: FastAPI):
     await init_premio_productividad_db()
     await init_torre_control_db()
     await init_horas_extras_db()
+    await init_ausencias_gestion_db()
     await init_proyectos_db()
     await ensure_bootstrap_admin()
     ensure_usage_events_schema()
@@ -177,6 +182,7 @@ app.include_router(recepcion_router)
 app.include_router(historia_oracle_router)
 app.include_router(historia_legajo_router)
 app.include_router(rrhh_novedades_router)
+app.include_router(control_presencia_router)
 app.include_router(panol_insumos_router)
 app.include_router(plantel_optimo_router)
 app.include_router(simulador_operativo_router)
@@ -188,7 +194,9 @@ app.include_router(torre_control_router)
 app.include_router(picking_parquet_router)
 app.include_router(websocket_router)
 app.include_router(auth_router)
+app.include_router(nomina_agencia_router)
 app.include_router(checklist_tareas_router)
+app.include_router(radar_tech_router)
 
 
 PROTECTED_PAGE_PATHS = {
@@ -208,6 +216,8 @@ PROTECTED_PAGE_PATHS = {
     "/opex-torre-control.html",
     "/novedades-cd",
     "/novedades-cd.html",
+    "/control-presencia",
+    "/control-presencia.html",
     "/historia-legajo",
     "/historia-legajo.html",
     "/casos",
@@ -237,6 +247,8 @@ PROTECTED_API_PREFIXES = (
     "/api/gestion-operativa",
     "/api/historia-legajo",
     "/api/rrhh",
+    "/api/nomina-agencia",
+    "/api/control-presencia",
     "/api/casos",
     "/panol-insumos/api",
     "/api/simulador-operativo",
@@ -280,6 +292,9 @@ PAGE_MODULES = {
     "/opex-torre-control.html": "opex",
     "/novedades-cd": "novedades_cd",
     "/novedades-cd.html": "novedades_cd",
+    "/nomina-agencia": "nomina_agencia",
+    "/control-presencia": "control_presencia",
+    "/control-presencia.html": "control_presencia",
     "/historia-legajo": "historia_legajo",
     "/historia-legajo.html": "historia_legajo",
     "/casos": "casos",
@@ -318,6 +333,8 @@ API_MODULE_PREFIXES = (
     ("/api/gestion-operativa", "gestion_operativa"),
     ("/api/historia-legajo", "historia_legajo"),
     ("/api/rrhh", "novedades_cd"),
+    ("/api/nomina-agencia", "nomina_agencia"),
+    ("/api/control-presencia", "control_presencia"),
     ("/api/casos", "casos"),
     ("/api/recepcion", "recepcion"),
     ("/panol-insumos/api", "panol"),
@@ -405,6 +422,20 @@ async def auth_gate(request: Request, call_next):
                 attention=True,
             )
         raise
+    if response.status_code < 400 and (is_protected_page or is_admin_page or is_module_page):
+        content_type = response.headers.get("content-type", "").lower()
+        if "text/html" in content_type:
+            chunks = [chunk async for chunk in response.body_iterator]
+            body = b"".join(bytes(chunk) for chunk in chunks)
+            marker = b'/js/radar-tech.js'
+            if marker not in body:
+                script = b'<script defer src="/js/radar-tech.js?v=20261116-3"></script>'
+                closing_body = body.lower().rfind(b"</body>")
+                body = body[:closing_body] + script + body[closing_body:] if closing_body >= 0 else body + script
+            async def injected_body():
+                yield body
+            response.body_iterator = injected_body()
+            response.headers["content-length"] = str(len(body))
     if response.status_code < 400:
         write_usage_log(
             request,
@@ -504,6 +535,14 @@ async def page_opex_torre_control(): return FileResponse(STATIC_DIR / "opex_torr
 @app.get("/novedades-cd.html", include_in_schema=False)
 @app.get("/novedades-cd",      include_in_schema=False)
 async def page_novedades_cd(): return FileResponse(STATIC_DIR / "novedades_cd.html")
+
+@app.get("/nomina-agencia", include_in_schema=False)
+async def page_nomina_agencia():
+    return FileResponse(STATIC_DIR / "nomina_agencia.html")
+
+@app.get("/control-presencia.html", include_in_schema=False)
+@app.get("/control-presencia", include_in_schema=False)
+async def page_control_presencia(): return FileResponse(STATIC_DIR / "control_presencia.html")
 
 @app.get("/historia-legajo.html", include_in_schema=False)
 @app.get("/historia-legajo",      include_in_schema=False)

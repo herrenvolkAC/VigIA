@@ -44,6 +44,7 @@ MODULE_LABELS = {
     "recepcion": "Recepcion",
     "control_procesos": "Monitor Cargas",
     "mapa": "Mapa",
+    "radar_tech": "Radar Tech",
     "generales": "Herramientas Operativas",
     "sistema": "Sistema",
 }

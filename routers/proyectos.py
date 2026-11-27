@@ -5,17 +5,46 @@ import json
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone, timedelta
 from typing import Literal
+from urllib.parse import parse_qs, unquote, urlsplit
+from uuid import UUID
 
 import aiosqlite
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, model_validator
 
 from db.paths import ROOT_DIR, resolve_db_path
+from db.auth import auth_db
 from routers.auth_local import current_auth, user_has_module_access
+from utils.proyectos_resumen import build_team_summary
 
 router = APIRouter(prefix="/api/proyectos", tags=["proyectos"])
 DB_PATH = resolve_db_path("VIGIA_PROYECTOS_DB_PATH", "proyectos.db", ROOT_DIR)
 ARG_TZ = timezone(timedelta(hours=-3))
+PLANNER_HOSTS = {"planner.cloud.microsoft", "tasks.office.com", "planner.microsoft.com"}
+
+
+def planner_target(value: str) -> dict:
+    """Identidad extraída del vínculo compartido; nunca depende del nombre visible."""
+    result = {"plan_id": None, "task_id": None, "tenant_id": None}
+    try:
+        url = urlsplit(value)
+        if url.scheme != "https" or url.hostname not in PLANNER_HOSTS:
+            return result
+        parts = [unquote(p) for p in url.path.split("/") if p]
+        lower = [p.lower() for p in parts]
+        query = {key.lower(): values for key, values in parse_qs(url.query).items()}
+        if "premiumplan" in lower:
+            position = lower.index("premiumplan")
+            result["plan_id"] = str(UUID(parts[position + 1]))
+            task = parts[lower.index("task") + 1] if "task" in lower else query.get("taskid", [None])[0]
+            if task:
+                result["task_id"] = str(UUID(task))
+        if query.get("tid"):
+            result["tenant_id"] = str(UUID(query["tid"][0]))
+    except (ValueError, IndexError):
+        # Un vínculo general o antiguo se puede abrir aunque no identifique una tarea.
+        pass
+    return result
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS tareas (
  id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES tareas(id),
@@ -25,6 +54,10 @@ CREATE TABLE IF NOT EXISTS tareas (
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS tareas_parent ON tareas(parent_id);
+CREATE TABLE IF NOT EXISTS proyecto_corresponsables (
+ tarea_id INTEGER NOT NULL REFERENCES tareas(id), username TEXT NOT NULL,
+ nombre TEXT NOT NULL, PRIMARY KEY(tarea_id, username)
+);
 CREATE TABLE IF NOT EXISTS horas (
  id INTEGER PRIMARY KEY, tarea_id INTEGER NOT NULL REFERENCES tareas(id),
  fecha TEXT NOT NULL, cantidad REAL NOT NULL, comentario TEXT NOT NULL,
@@ -61,7 +94,7 @@ async def init_proyectos_db():
     async with connection() as db:
         await db.executescript(SCHEMA)
         columns = {r[1] for r in await (await db.execute("PRAGMA table_info(tareas)")).fetchall()}
-        for name, definition in {"version": "INTEGER NOT NULL DEFAULT 1", "inicio_real": "TEXT", "fin_real": "TEXT", "inicio_real_manual": "INTEGER NOT NULL DEFAULT 0"}.items():
+        for name, definition in {"deleted_at": "TEXT", "responsable_usuario": "TEXT", "version": "INTEGER NOT NULL DEFAULT 1", "inicio_real": "TEXT", "fin_real": "TEXT", "inicio_real_manual": "INTEGER NOT NULL DEFAULT 0", "planner_url": "TEXT NOT NULL DEFAULT ''"}.items():
             if name not in columns:
                 await db.execute(f"ALTER TABLE tareas ADD COLUMN {name} {definition}")
         await db.commit()
@@ -82,6 +115,8 @@ class TaskInput(BaseModel):
     parent_id: int | None = Field(default=None, gt=0)
     nombre: str = Field(min_length=1, max_length=240)
     responsable: str = Field(min_length=1, max_length=120)
+    responsable_usuario: str | None = Field(default=None, max_length=120)
+    corresponsables: list[str] = Field(default_factory=list, max_length=30)
     inicio: date
     fin: date
     inicio_real: date | None = None
@@ -89,11 +124,24 @@ class TaskInput(BaseModel):
     avance: float = Field(default=0, ge=0, le=100)
     estado: Literal["pendiente", "en_curso", "cerrada"] = "pendiente"
     descripcion: str = Field(default="", max_length=5000)
+    planner_url: str = Field(default="", max_length=2048)
 
     @model_validator(mode="after")
     def valid(self):
         self.nombre = self.nombre.strip()
         self.responsable = self.responsable.strip()
+        if "planner_url" in self.model_fields_set:
+            self.planner_url = self.planner_url.strip()
+        if self.planner_url:
+            try:
+                url = urlsplit(self.planner_url)
+                valid = (url.scheme == "https" and url.hostname in PLANNER_HOSTS
+                         and url.username is None and url.password is None and url.port in (None, 443)
+                         and "\\" not in self.planner_url and not any(ord(c) < 32 or ord(c) == 127 for c in self.planner_url))
+            except ValueError:
+                valid = False
+            if not valid:
+                raise ValueError("Usá un vínculo HTTPS de Microsoft Planner (planner.cloud.microsoft o tasks.office.com).")
         if not self.nombre or not self.responsable:
             raise ValueError("Nombre y responsable son obligatorios.")
         if self.fin < self.inicio:
@@ -106,6 +154,40 @@ class TaskInput(BaseModel):
         if (self.inicio_real and self.inicio_real > today) or (self.fin_real and self.fin_real > today):
             raise ValueError("Las fechas reales no pueden ser futuras.")
         return self
+
+
+class SummaryInput(BaseModel):
+    tareas: list[int] = Field(max_length=10000)
+    desde: date
+    hasta: date
+    agrupar: Literal["proyecto", "tarea"] = "proyecto"
+
+    @model_validator(mode="after")
+    def valid(self):
+        if not 0 <= (self.hasta - self.desde).days <= 366:
+            raise ValueError("Elegí un período válido de hasta un año.")
+        return self
+
+
+@router.post("/resumen")
+async def team_summary(data: SummaryInput, auth=Depends(require_access)):
+    today = datetime.now(ARG_TZ).date()
+    start = datetime.combine(data.desde, datetime.min.time(), ARG_TZ).astimezone(timezone.utc)
+    end = datetime.combine(data.hasta + timedelta(days=1), datetime.min.time(), ARG_TZ).astimezone(timezone.utc)
+    bounds = (start.strftime("%Y-%m-%d %H:%M:%S"), end.strftime("%Y-%m-%d %H:%M:%S"))
+    async with connection() as db:
+        await db.execute("BEGIN")
+        items, order = summarize(await rows(db), today)
+        if any(i not in items for i in data.tareas):
+            raise HTTPException(409, "Cambió el plan. Actualizá los datos del reporte.")
+        history = [dict(r) for r in await (await db.execute("SELECT * FROM historial WHERE created_at>=? AND created_at<? ORDER BY id", bounds)).fetchall()]
+        comments = [dict(r) for r in await (await db.execute("SELECT * FROM comentarios WHERE created_at>=? AND created_at<? ORDER BY id", bounds)).fetchall()]
+    names = {u["username"].casefold(): u["nombre"] for u in await project_users()} if comments else {}
+    if auth.get("display_name"):
+        names.setdefault(auth["username"].casefold(), auth["display_name"])
+    text, count = build_team_summary(items, order, data.tareas, history, comments, data.desde, data.hasta, today, data.agrupar, user_names=names)
+    html, _ = build_team_summary(items, order, data.tareas, history, comments, data.desde, data.hasta, today, data.agrupar, formatted=True, user_names=names)
+    return {"texto": text, "html": html, "registros": count}
 
 
 class HoursInput(BaseModel):
@@ -126,8 +208,25 @@ class CommentInput(BaseModel):
         return self
 
 
+async def project_users():
+    async with auth_db() as db:
+        db.row_factory = aiosqlite.Row
+        return [dict(r) for r in await (await db.execute("SELECT username, COALESCE(NULLIF(TRIM(display_name), ''), username) nombre, active FROM auth_users ORDER BY display_name, username")).fetchall()]
+
+
+@router.get("/usuarios")
+async def available_users(auth=Depends(require_access)):
+    return {"usuarios": [u for u in await project_users() if u["active"]]}
+
+
 async def rows(db):
-    return [dict(r) for r in await (await db.execute("SELECT * FROM tareas ORDER BY id")).fetchall()]
+    tasks = [dict(r, corresponsables=[]) for r in await (await db.execute("SELECT * FROM tareas WHERE deleted_at IS NULL ORDER BY id")).fetchall()]
+    by_id = {t["id"]: t for t in tasks}
+    for r in await (await db.execute("SELECT * FROM proyecto_corresponsables ORDER BY nombre, username")).fetchall():
+        if r["tarea_id"] not in by_id:
+            continue
+        by_id[r["tarea_id"]]["corresponsables"].append({"username": r["username"], "nombre": r["nombre"]})
+    return tasks
 
 
 def summarize(tasks, today=None):
@@ -208,11 +307,16 @@ async def list_tasks(auth=Depends(require_access)):
             parent = items.get(task["parent_id"])
             task["proyecto_id"] = parent["proyecto_id"] if parent else task_id
             task["responsable_proyecto"] = parent["responsable_proyecto"] if parent else task["responsable"]
+            task["responsables_proyecto"] = parent["responsables_proyecto"] if parent else [{"username": task.get("responsable_usuario"), "nombre": task["responsable"], "principal": True}] + [dict(u, principal=False) for u in task["corresponsables"]]
             task["responsable_tarea"] = task["responsable"] if parent else None
+            task["planner_url_proyecto"] = parent["planner_url_proyecto"] if parent else task["planner_url"]
+            task["planner_target"] = planner_target(task["planner_url"])
         for task in items.values():
             task["ultimo_comentario"] = None
         async with db.execute("SELECT c.* FROM comentarios c JOIN (SELECT tarea_id, MAX(id) id FROM comentarios GROUP BY tarea_id) last ON c.id=last.id") as cursor:
             for row in await cursor.fetchall():
+                if row["tarea_id"] not in items:
+                    continue
                 items[row["tarea_id"]]["ultimo_comentario"] = dict(row, tarea_nombre=items[row["tarea_id"]]["nombre"])
         # El orden va de las hojas a las raíces, sin límite de profundidad.
         for task_id in order:
@@ -224,7 +328,8 @@ async def list_tasks(auth=Depends(require_access)):
                 if previous is None or comment["id"] > previous["id"]:
                     parent["ultimo_comentario"] = comment
         for r in await (await db.execute("SELECT tarea_id, SUM(cantidad) total FROM horas GROUP BY tarea_id")).fetchall():
-            items[r["tarea_id"]]["horas"] = r["total"]
+            if r["tarea_id"] in items:
+                items[r["tarea_id"]]["horas"] = r["total"]
         for i in order:
             parent = items[i]["parent_id"]
             if parent in items:
@@ -255,7 +360,37 @@ async def save_task(data, task_id, auth):
                 raise HTTPException(400, "La tarea madre no existe.")
             seen.add(parent)
             parent = tasks[parent]["parent_id"]
-        values = data.model_dump(mode="json", exclude={"revision", "version"})
+        values = data.model_dump(mode="json", exclude={"revision", "version", "corresponsables"})
+        if task_id is not None and "planner_url" not in data.model_fields_set:
+            values["planner_url"] = tasks[task_id]["planner_url"]
+        previous = tasks.get(task_id)
+        collaborators = previous.get("corresponsables", []) if previous else []
+        if "corresponsables" in data.model_fields_set:
+            requested = list(dict.fromkeys(data.corresponsables))
+        else:
+            requested = [u["username"] for u in collaborators]
+        if data.parent_id is not None and (requested or data.responsable_usuario):
+            raise HTTPException(422, "Los corresponsables se asignan en el proyecto principal; cada subtarea conserva su responsable puntual.")
+        primary = data.responsable_usuario if "responsable_usuario" in data.model_fields_set else (previous or {}).get("responsable_usuario")
+        # Un cambio de nombre desde un cliente antiguo no debe conservar un vínculo incorrecto.
+        if previous and data.responsable != previous["responsable"] and "responsable_usuario" not in data.model_fields_set:
+            primary = None
+        if data.parent_id is not None:
+            primary = None
+        if primary or requested:
+            directory = {u["username"]: u for u in await project_users()}
+            old_users = {u["username"] for u in collaborators} | ({previous.get("responsable_usuario")} if previous else set())
+            for username in ([primary] if primary else []) + requested:
+                if username not in directory or (not directory[username]["active"] and username not in old_users):
+                    raise HTTPException(422, "Seleccioná usuarios activos y válidos para los responsables del proyecto.")
+            if primary:
+                values["responsable"] = directory[primary]["nombre"]
+            if primary in requested or any(directory[u]["nombre"].strip().casefold() == values["responsable"].strip().casefold() for u in requested):
+                raise HTTPException(422, "El responsable principal no puede repetirse entre los corresponsables.")
+            collaborators = [{"username": u, "nombre": directory[u]["nombre"]} for u in requested]
+        else:
+            collaborators = []
+        values["responsable_usuario"] = primary
         # Los resúmenes son derivados; sólo el cierre explícito se propaga a las hojas.
         children = [t["id"] for t in tasks.values() if t["parent_id"] == task_id] if task_id else []
         values["descripcion"] = values["descripcion"].strip()
@@ -311,7 +446,9 @@ async def save_task(data, task_id, auth):
             task_id = cur.lastrowid
         else:
             await db.execute(f"UPDATE tareas SET {','.join(k+'=?' for k in values)},version=version+1 WHERE id=?", [*values.values(), task_id])
-        await record(db, task_id, "editar" if before else "crear", before, values, auth["username"])
+        await db.execute("DELETE FROM proyecto_corresponsables WHERE tarea_id=?", (task_id,))
+        await db.executemany("INSERT INTO proyecto_corresponsables(tarea_id,username,nombre) VALUES(?,?,?)", [(task_id, u["username"], u["nombre"]) for u in collaborators])
+        await record(db, task_id, "editar" if before else "crear", before, dict(values, corresponsables=collaborators), auth["username"])
         if closing and children:
             descendants = list(children)
             by_parent = {}
@@ -338,6 +475,48 @@ async def update_task(task_id: int, data: TaskInput, auth=Depends(require_access
     return await save_task(data, task_id, auth)
 
 
+class DeleteTaskInput(BaseModel):
+    version: int = Field(ge=1)
+    incluir_subtareas: bool = False
+
+
+@router.delete("/{task_id}")
+async def delete_subtask(task_id: int, data: DeleteTaskInput, auth=Depends(require_access)):
+    async with connection() as db:
+        await db.execute("BEGIN IMMEDIATE")
+        tasks = {t["id"]: t for t in await rows(db)}
+        task = tasks.get(task_id)
+        if task is None:
+            raise HTTPException(404, "Tarea no encontrada.")
+        if task["parent_id"] is None:
+            raise HTTPException(400, "Esta opción permite eliminar subtareas, no proyectos principales.")
+        if task["version"] != data.version:
+            raise HTTPException(409, "Otro integrante modificó esta tarea o sus subtareas. Actualizá la vista antes de eliminar.")
+        branch = [task_id]
+        by_parent = {}
+        for t in tasks.values():
+            by_parent.setdefault(t["parent_id"], []).append(t["id"])
+        for current in branch:
+            branch.extend(by_parent.get(current, []))
+        if len(branch) > 1 and not data.incluir_subtareas:
+            raise HTTPException(409, "La tarea contiene subtareas. Confirmá la eliminación de toda la rama.")
+        for current in branch:
+            await db.execute("UPDATE tareas SET deleted_at=CURRENT_TIMESTAMP, version=version+1 WHERE id=?", (current,))
+            await record(db, current, "eliminar", tasks[current], {"eliminada": True, "rama_id": task_id}, auth["username"])
+        parent_id = task["parent_id"]
+        # Al quitar la última hija, la madre vuelve a ser una tarea pendiente.
+        # Conserva el plazo planificado y un inicio real fijado manualmente.
+        if not any(i not in branch for i in by_parent.get(parent_id, [])):
+            parent = tasks[parent_id]
+            actual_start = parent.get("inicio_real") if parent.get("inicio_real_manual") else None
+            after = dict(parent, avance=0, estado="en_curso" if actual_start else "pendiente", inicio_real=actual_start, fin_real=None)
+            await db.execute("UPDATE tareas SET avance=0, estado=?, inicio_real=?, fin_real=NULL WHERE id=?", (after["estado"], actual_start, parent_id))
+            await record(db, parent_id, "recalcular_tras_eliminar", parent, after, auth["username"])
+        await touch_ancestors(db, tasks, parent_id)
+        await finish(db)
+    return {"ok": True, "eliminadas": len(branch)}
+
+
 @router.get("/{task_id}/detalle")
 async def detail(task_id: int, auth=Depends(require_access)):
     async with connection() as db:
@@ -356,7 +535,7 @@ async def detail(task_id: int, auth=Depends(require_access)):
 async def add_comment(task_id: int, data: CommentInput, auth=Depends(require_access)):
     async with connection() as db:
         await db.execute("BEGIN IMMEDIATE")
-        if not await (await db.execute("SELECT id FROM tareas WHERE id=?", (task_id,))).fetchone():
+        if not await (await db.execute("SELECT id FROM tareas WHERE id=? AND deleted_at IS NULL", (task_id,))).fetchone():
             raise HTTPException(404, "Tarea no encontrada.")
         cursor = await db.execute("INSERT INTO comentarios(tarea_id,texto,usuario) VALUES(?,?,?)", (task_id, data.texto, auth["username"]))
         comment = dict(await (await db.execute("SELECT * FROM comentarios WHERE id=?", (cursor.lastrowid,))).fetchone())
@@ -369,7 +548,7 @@ async def add_comment(task_id: int, data: CommentInput, auth=Depends(require_acc
 async def add_hours(task_id: int, data: HoursInput, auth=Depends(require_access)):
     async with connection() as db:
         await db.execute("BEGIN IMMEDIATE")
-        if not await (await db.execute("SELECT id FROM tareas WHERE id=?", (task_id,))).fetchone():
+        if not await (await db.execute("SELECT id FROM tareas WHERE id=? AND deleted_at IS NULL", (task_id,))).fetchone():
             raise HTTPException(404, "Tarea no encontrada.")
         values = data.model_dump(mode="json", exclude={"revision"})
         await db.execute("INSERT INTO horas(tarea_id,fecha,cantidad,comentario,usuario) VALUES(?,?,?,?,?)",

@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Evolución del premio de productividad</title>
+<style>
+:root{--navy:#082b51;--blue:#075792;--green:#10663e;--ink:#102e46;--muted:#516c7e;--line:#d9e5ed}
+*{box-sizing:border-box}
+body{margin:0;background:#edf3f7;color:var(--ink);font-family:Arial,Helvetica,sans-serif}
+button{font:inherit;cursor:pointer}
+button:focus-visible{outline:3px solid #f0ae36;outline-offset:4px}
+.slide{max-width:1600px;margin:0 auto;min-height:100vh;background:white}
+header{position:relative;overflow:hidden;background:var(--navy);color:white;padding:28px 5% 24px}
+header:before,header:after{content:"";position:absolute;inset:0 auto 0 -50px;width:100px;transform:skew(-35deg);background:#075792;opacity:.6;pointer-events:none}
+header:after{inset:0 -40px 0 auto;width:120px}
+h1{position:relative;margin:0;text-align:center;font-size:clamp(25px,3.1vw,47px);letter-spacing:-.035em}
+.subtitle{position:relative;text-align:center;margin:10px 0 0;color:#d2e6f7;font-size:clamp(15px,1.5vw,23px)}
+.controls{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:17px 3%;border-bottom:1px solid var(--line)}
+.stages{display:flex;gap:7px;flex-wrap:wrap}
+.stage{border:1px solid var(--line);border-radius:6px;background:white;padding:10px 14px;color:var(--muted)}
+.stage[aria-pressed=true]{background:var(--navy);border-color:var(--navy);color:white}
+.actions{display:flex;gap:8px}
+.action{background:var(--navy);color:white;border:1px solid var(--navy);border-radius:6px;padding:10px 15px;white-space:nowrap}
+.action.secondary{background:white;color:var(--navy);border-color:var(--line)}
+.panels{display:grid;grid-template-columns:1fr 1fr;gap:28px;padding:24px 3% 18px}
+.panel{--color:var(--blue);--pale:#e8f3fc;background:var(--pale);border-radius:20px;padding:16px 20px 20px;min-width:0}
+.panel.new{--color:var(--green);--pale:#e9f7eb}
+.panel-heading{display:flex;align-items:center;gap:16px;color:white;background:var(--color);border-radius:12px;padding:15px 18px;margin:-3px -6px 18px}
+.panel-heading svg{width:43px;height:43px;flex-shrink:0}
+h2{margin:0;font-size:clamp(21px,2.2vw,32px)}
+.panel-heading p{margin:4px 0 0;color:#f2fafc;font-size:15px}
+h3{font-size:clamp(19px,1.8vw,26px);margin:16px 0 9px;letter-spacing:-.02em}
+.intro{font-size:18px;margin:0 0 16px;line-height:1.4}
+.flow{display:grid;grid-template-columns:1fr 20px 1.12fr 20px 1.12fr 20px 1fr;gap:4px;align-items:center;min-height:174px}
+.node{border-radius:10px;background:#ffffffd6;min-height:162px;padding:15px 8px 11px;text-align:center;display:flex;flex-direction:column;justify-content:space-between;align-items:center}
+.node svg{width:53px;height:53px;color:var(--navy)}
+.node strong{font-size:17px;line-height:1.25}
+.arrow{color:var(--color);text-align:center;font-size:27px;font-weight:bold}
+.real-flow{display:grid;grid-template-columns:1fr 38px 1fr 1.15fr;gap:10px;align-items:center;min-height:174px}
+.real-bulto{text-align:center}
+.real-bulto svg{width:94px;height:85px;color:var(--navy)}
+.real-bulto strong{display:block;font-size:19px;line-height:1.2}
+.real-unit{background:#d0eccf;border:1px solid #6bb06c;border-radius:12px;text-align:center;padding:14px 8px;min-height:152px;display:grid;place-content:center;gap:10px}
+.check{display:grid;place-items:center;width:51px;height:51px;border-radius:50%;background:#078522;color:white;font-size:35px;margin:auto}
+.real-unit strong{font-size:23px;line-height:1.1}
+.principles{padding-left:8px;font-size:18px;line-height:1.45}
+.principles div{margin:10px 0}
+.principles b{color:var(--green);margin-right:4px}
+.poly{display:flex;gap:13px;align-items:center;background:#d7f2d4;border-radius:10px;padding:12px 15px;margin:18px 0 14px}
+.poly svg{width:45px;height:45px;color:var(--green);flex-shrink:0}
+.poly strong{font-size:20px}
+.poly p{margin:4px 0 0;font-size:16px;line-height:1.3}
+.evidence{display:grid;grid-template-columns:1.5fr .88fr;gap:14px;align-items:start;margin-top:17px}
+.context{background:#ffffffa6;border-radius:10px;padding:13px;font-size:16px;line-height:1.4}
+.context strong{font-size:18px}
+.context p{margin:10px 0 0}
+.table-wrap{overflow-x:auto;max-width:100%}
+table{border-collapse:separate;border-spacing:0;width:100%;background:white;border-radius:10px;overflow:hidden;font-size:17px}
+th{color:white;background:var(--color);padding:10px 9px;font-size:15px;line-height:1.2;text-align:center}
+td{padding:10px 9px;text-align:center;border-bottom:1px solid var(--line)}
+th:first-child,td:first-child{text-align:left}
+tbody tr:nth-child(odd){background:#f0f5f8}
+tbody tr:last-child td{border:0}
+.results td:nth-child(3){background:#dff2df;font-weight:bold;font-size:22px;color:var(--green)}
+.results td:nth-child(2){font-weight:bold;color:var(--blue);font-size:20px}
+.benefits{margin:0 3% 20px;display:grid;grid-template-columns:170px 1fr 1fr 1.3fr;align-items:center;gap:24px;border-top:1px solid var(--line);padding:18px 0}
+.benefits>strong{font-size:23px}
+.benefit{display:flex;gap:12px;align-items:center;font-size:19px;font-weight:bold}
+.benefit svg{width:39px;height:39px;color:var(--blue);flex-shrink:0}
+.step-note{margin:0 3%;padding:0 0 20px;min-height:42px;color:var(--muted);font-size:15px;display:flex;justify-content:space-between;gap:20px}
+[data-reveal]{transition:opacity .3s ease,transform .3s ease}
+.pending{opacity:.13;transform:translateY(5px);pointer-events:none;user-select:none}
+.comparison-value{transition:background .3s}
+.flow>*{min-width:0}
+.evidence>*{min-width:0}
+.emphasis{background:#fff0c5!important}
+.toolbar-status{color:var(--muted);font-size:14px}
+@media(min-width:1050px){.panels{align-items:stretch}.old .flow{margin-top:26px}.old .evidence{margin-top:33px}}
+@media(max-width:1050px){.panels{gap:16px;padding:16px}.panel{padding:14px}.flow{grid-template-columns:1fr 13px 1fr 13px 1fr 13px 1fr}.node{min-height:147px;padding:12px 5px}.node strong{font-size:15px}.real-flow{grid-template-columns:1fr 25px 1fr}.principles{grid-column:1/-1;display:flex;gap:20px;padding:0;font-size:16px}.principles div{margin:0}.evidence{grid-template-columns:1fr}.context{display:none}.benefits{grid-template-columns:1fr 1fr;gap:20px}.benefits>strong{grid-column:1/-1}}
+@media(max-width:760px){.panels{grid-template-columns:1fr}.controls{align-items:flex-start;flex-wrap:wrap}.stage{padding:9px 10px;font-size:14px}.action{font-size:14px}.benefits{grid-template-columns:1fr}.benefit{font-size:17px}.step-note{flex-direction:column}.panel-heading p{font-size:14px}.intro{font-size:16px}h1{text-align:left}.subtitle{text-align:left}.principles{font-size:16px}.evidence{margin-top:18px}.context{display:block}.flow{gap:4px}.node strong{font-size:14px}}
+@media(prefers-reduced-motion:reduce){[data-reveal]{transition:none}}
+@media print{body{background:white}.controls,.step-note{display:none}.slide{max-width:none;min-height:0}header{print-color-adjust:exact}.pending{opacity:1;transform:none}.panels{grid-template-columns:1fr 1fr;gap:15px;padding:15px}.panel,th,.poly,.results td{print-color-adjust:exact}.benefits{gap:13px;grid-template-columns:140px 1fr 1fr 1.2fr}.benefit{font-size:15px}h1{font-size:29px}.evidence{display:block}.context{display:none}.flow,.real-flow{min-height:145px}.node{min-height:130px}.principles{font-size:15px}.panel-heading h2{font-size:23px}@page{size:A4 landscape;margin:8mm}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" aria-hidden="true" style="position:absolute">
+<defs>
+<symbol id="calendar" viewBox="0 0 64 64"><rect x="8" y="14" width="48" height="43" rx="5"/><path d="M8 27h48M21 6v16M43 6v16M18 37h5m8 0h5m8 0h5M18 47h5m8 0h5m8 0h5"/></symbol>
+<symbol id="clock" viewBox="0 0 64 64"><circle cx="32" cy="36" r="23"/><path d="M23 5h18M32 5v8M32 21v16l12 8M47 13l6-6"/></symbol>
+<symbol id="route" viewBox="0 0 64 64"><path d="M15 25v20h34V29H33"/><circle cx="15" cy="13" r="8"/><circle cx="49" cy="51" r="8"/><path d="M41 9h12v11"/></symbol>
+<symbol id="calculator" viewBox="0 0 64 64"><rect x="12" y="5" width="40" height="54" rx="5"/><path d="M20 14h24v12H20zM21 35h3m8 0h3m8 0h3M21 44h3m8 0h3m8 0h3M21 53h3m8 0h3m8 0h3"/></symbol>
+<symbol id="boxes" viewBox="0 0 72 64"><path d="M24 3h25v25H24zM5 34h25v25H5zM42 34h25v25H42z" fill="#ffd27c"/><path d="M36 3v10M17 34v10M54 34v10"/></symbol>
+<symbol id="target" viewBox="0 0 64 64"><circle cx="29" cy="35" r="24"/><circle cx="29" cy="35" r="15"/><circle cx="29" cy="35" r="5"/><path d="m29 35 28-28M44 7h13v13"/></symbol>
+<symbol id="team" viewBox="0 0 64 64"><circle cx="32" cy="15" r="8"/><circle cx="12" cy="24" r="6"/><circle cx="52" cy="24" r="6"/><path d="M21 58V38a11 11 0 0 1 22 0v20zM3 58V42a9 9 0 0 1 16-6M61 58V42a9 9 0 0 0-16-6"/></symbol>
+</defs>
+</svg>
+<main class="slide">
+ <header><h1>Evolución del cálculo del premio de productividad</h1><p class="subtitle">De bultos equivalentes a producción real</p></header>
+ <nav class="controls" aria-label="Recorrido de la presentación">
+  <div class="stages">
+   <button class="stage" data-step="0">1 · Medición</button>
+   <button class="stage" data-step="1">2 · Comparación</button>
+   <button class="stage" data-step="2">3 · Reconocimiento</button>
+   <button class="stage" data-step="3" aria-pressed="true">Vista completa</button>
+  </div>
+  <div class="actions"><button class="action" id="advance">Iniciar recorrido</button><button class="action secondary" id="fullscreen">Pantalla completa</button></div>
+ </nav>
+ <section class="panels">
+  <article class="panel old">
+   <div class="panel-heading"><svg fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#calendar"/></svg><div><h2>Modelo actual</h2><p>Vigente desde el 02/12/2016</p></div></div>
+   <h3>Producción en bultos equivalentes</h3>
+   <p class="intro">Cada bulto incorpora el tiempo de tarea y la distancia recorrida.</p>
+   <div class="flow" aria-label="Un bulto preparado incorpora tiempo de tarea y distancia recorrida para obtener bultos equivalentes">
+    <div class="node"><svg fill="none" stroke="currentColor" stroke-width="2.7" stroke-linejoin="round" aria-hidden="true"><use href="#boxes"/></svg><strong>1 bulto<br>preparado</strong></div>
+    <span class="arrow" aria-hidden="true">›</span>
+    <div class="node"><svg fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" aria-hidden="true"><use href="#clock"/></svg><strong>Tiempo<br>de tarea</strong></div>
+    <span class="arrow" aria-hidden="true">+</span>
+    <div class="node"><svg fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#route"/></svg><strong>Distancia<br>recorrida</strong></div>
+    <span class="arrow" aria-hidden="true">›</span>
+    <div class="node"><svg fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" aria-hidden="true"><use href="#calculator"/></svg><strong>Bultos<br>equivalentes</strong></div>
+   </div>
+   <div class="evidence" data-reveal="1">
+    <div><h3>Equivalencias de Armado</h3><div class="table-wrap"><table><thead><tr><th>Caso</th><th>Tiempo normal<br>(seg./bulto)</th><th>Índice</th></tr></thead><tbody><tr><td><strong>MU (mueble)</strong></td><td>37,41</td><td>1,88</td></tr><tr><td><strong>AL (base)</strong></td><td>19,85</td><td>1,00</td></tr><tr><td><strong>P3</strong></td><td>13,57</td><td>0,68</td></tr></tbody></table></div></div>
+    <aside class="context"><strong>Otros conceptos vigentes</strong><p>Proporcionales por jornadas especiales.</p><p>La equivalencia varía según el producto y el recorrido.</p></aside>
+   </div>
+  </article>
+  <article class="panel new">
+   <div class="panel-heading"><svg fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#target"/></svg><div><h2>Nuevo modelo propuesto</h2><p>Producción real y reconocimiento por polivalencia</p></div></div>
+   <h3>Producción real, bulto a bulto</h3>
+   <p class="intro">Se contabiliza directamente cada bulto preparado.</p>
+   <div class="real-flow">
+    <div class="real-bulto"><svg fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" aria-hidden="true"><use href="#boxes"/></svg><strong>1 bulto<br>preparado</strong></div>
+    <span class="arrow" aria-hidden="true">»</span>
+    <div class="real-unit"><span class="check" aria-hidden="true">✓</span><strong>1 unidad<br>computada</strong></div>
+    <div class="principles"><div><b>✓</b> Misma regla para todos los productos.</div><div><b>✓</b> Medición directa y trazable.</div></div>
+   </div>
+   <div class="poly" data-reveal="2"><svg fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#team"/></svg><div><strong>Polivalencia</strong><p>Reconoce el cambio de función o almacén. Sustituye al premio grupal en la jornada habitual.</p></div></div>
+   <div data-reveal="1"><h3>Misma operación, 100 bultos físicos</h3><div class="table-wrap"><table class="results"><thead><tr><th>Caso</th><th>Actual<br>Equivalentes</th><th>Propuesto<br>Unidades</th></tr></thead><tbody><tr><td><strong>MU (mueble)</strong></td><td>188</td><td class="comparison-value">100</td></tr><tr><td><strong>AL (base)</strong></td><td>100</td><td class="comparison-value">100</td></tr><tr><td><strong>P3</strong></td><td>68</td><td class="comparison-value">100</td></tr></tbody></table></div></div>
+  </article>
+ </section>
+ <section class="benefits" data-reveal="2" aria-label="Beneficios esperados">
+  <strong>¿Qué logramos?</strong>
+  <div class="benefit"><svg fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><use href="#calculator"/></svg><span>Cálculo más simple</span></div>
+  <div class="benefit"><svg fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" aria-hidden="true"><use href="#boxes"/></svg><span>Producción real</span></div>
+  <div class="benefit"><svg fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><use href="#team"/></svg><span>Reconocimiento por polivalencia</span></div>
+ </section>
+ <footer class="step-note"><span id="status" role="status" aria-live="polite">Vista completa</span><span>Ejemplo de medición de Armado · Fuente de referencia de Gerencia</span></footer>
+</main>
+<script>
+(() => {
+ const buttons=[...document.querySelectorAll('[data-step]')];
+ const reveal=[...document.querySelectorAll('[data-reveal]')];
+ const advance=document.getElementById('advance');
+ const status=document.getElementById('status');
+ let current=3;
+ const labels=['Medición · Equivalencias frente a unidades reales','Comparación · 100 bultos físicos en cada caso','Reconocimiento · Cambio de función o almacén','Vista completa'];
+ function show(step){
+  current=step;
+  for(const button of buttons)button.setAttribute('aria-pressed',String(Number(button.dataset.step)===step));
+  for(const element of reveal){
+   const pending=step!==3 && Number(element.dataset.reveal)>step;
+   element.classList.toggle('pending',pending);
+   element.setAttribute('aria-hidden',String(pending));
+  }
+  status.textContent=labels[step];
+  advance.textContent=step===3?'Iniciar recorrido':step===2?'Ver todo':'Siguiente etapa';
+  for(const cell of document.querySelectorAll('.comparison-value'))cell.classList.toggle('emphasis',step===1);
+ }
+ for(const button of buttons)button.addEventListener('click',()=>show(Number(button.dataset.step)));
+ advance.addEventListener('click',()=>show((current+1)%4));
+ document.addEventListener('keydown',event=>{
+  if(event.target.matches('button,input,select,textarea'))return;
+  if(event.key==='ArrowRight'){event.preventDefault();show((current+1)%4);}
+  if(event.key==='ArrowLeft'){event.preventDefault();show((current+3)%4);}
+ });
+ document.getElementById('fullscreen').addEventListener('click',async()=>{
+  try{
+   if(!document.fullscreenElement)await document.documentElement.requestFullscreen();
+   else await document.exitFullscreen();
+  }catch{status.textContent='La pantalla completa se puede activar con F11.';}
+ });
+ document.addEventListener('fullscreenchange',()=>{document.getElementById('fullscreen').textContent=document.fullscreenElement?'Salir de pantalla completa':'Pantalla completa';});
+ show(3);
+})();
+</script>
+</body>
+</html>

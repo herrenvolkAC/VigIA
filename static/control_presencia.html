@@ -1,0 +1,585 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Control de presencia · VigIA</title>
+  <style>
+    .card.collapsed #bars{display:none}.card.collapsed{min-height:0}.grid.alerts-collapsed{grid-template-columns:1fr}.grid.alerts-collapsed .results{grid-column:1/-1}
+    :root{--ink:#17252b;--muted:#66767b;--line:#dce6e4;--paper:#fff;--bg:#f2f6f5;--teal:#007f75;--purple:#6954ad;--orange:#d36c27;--red:#bd4141;--shadow:0 15px 35px #16352b12}*{box-sizing:border-box}body{margin:0;background:linear-gradient(135deg,#f6f8f7,#edf4f1);color:var(--ink);font:14px "Segoe UI",Arial,sans-serif}.top{background:#14252a;color:#fff;padding:15px max(24px,calc((100vw - 1440px)/2));display:flex;align-items:center;gap:18px}.brand{font-size:20px;font-weight:800;letter-spacing:-.4px}.brand span{color:#69d3bd}.divider{height:27px;border-left:1px solid #ffffff36}.subtitle{color:#c7d3d2;font-size:12px;letter-spacing:1.2px;text-transform:uppercase}.top-spacer{flex:1}.top a,.logout{color:#ecf7f4;background:transparent;border:1px solid #ffffff45;border-radius:8px;padding:8px 12px;text-decoration:none;font:inherit;cursor:pointer}.user{font-size:12px;color:#c7d3d2}.page{max-width:1440px;margin:auto;padding:26px 24px 42px}.hero{display:flex;justify-content:space-between;gap:28px;align-items:end;margin:5px 0 22px}.eyebrow{color:var(--teal);font-weight:800;letter-spacing:1.4px;font-size:11px}.hero h1{font-size:34px;line-height:1.05;letter-spacing:-1px;margin:7px 0}.hero p{color:var(--muted);margin:0}.oracle{white-space:nowrap;background:#e4f5f0;color:#087064;border-radius:30px;padding:9px 13px;font-size:12px;font-weight:700}.oracle:before{content:'●';margin-right:7px;color:#19a98d}.tabs{display:flex;gap:8px;background:#e4ebe9;padding:5px;border-radius:12px;width:max-content;margin-bottom:14px}.tabs button{border:0;background:transparent;color:#526268;padding:10px 15px;border-radius:8px;font:600 13px inherit;cursor:pointer}.tabs button.active{background:#fff;color:var(--ink);box-shadow:0 2px 7px #1231}.filters{background:var(--paper);border:1px solid var(--line);box-shadow:var(--shadow);border-radius:14px;padding:18px;display:grid;grid-template-columns:1.15fr 1.15fr 1fr 1fr 1fr 135px;gap:13px;align-items:end}.field label{display:block;color:#627277;font-size:11px;font-weight:700;letter-spacing:.35px;margin:0 0 6px}.field input,.field select{width:100%;height:38px;border:1px solid #cbd9d6;border-radius:7px;background:#fbfdfc;padding:0 10px;color:var(--ink);font:inherit}.field input:focus,.field select:focus{outline:2px solid #67bdb033;border-color:var(--teal)}.query{height:38px;border:0;border-radius:7px;background:var(--teal);color:white;font:700 13px inherit;cursor:pointer}.query:disabled{opacity:.65}.hint{grid-column:1/-1;color:var(--muted);font-size:12px;margin-top:-3px}.status{min-height:18px;margin:14px 0 8px;color:#52666a;font-size:12px}.status.error{color:var(--red)}.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:13px;margin:12px 0}.metric{background:var(--paper);border:1px solid var(--line);border-top:3px solid var(--teal);border-radius:12px;padding:16px;box-shadow:0 8px 20px #17392b0a}.metric:nth-child(2){border-top-color:var(--purple)}.metric:nth-child(3){border-top-color:var(--orange)}.metric:nth-child(4){border-top-color:#477ca8}.metric label{display:block;font-size:12px;color:var(--muted)}.metric strong{font-size:29px;display:block;margin:7px 0 2px}.metric small{color:#758489}.grid{display:grid;grid-template-columns:370px 1fr;gap:14px;margin-top:14px}.card{background:var(--paper);border:1px solid var(--line);border-radius:13px;box-shadow:var(--shadow);overflow:hidden}.card-head{padding:17px 18px 13px;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #edf1f0}.card-head h2{font-size:15px;margin:0}.card-head span{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.8px}.bars{padding:10px 18px 18px}.bar{display:block;width:100%;border:0;background:transparent;text-align:left;padding:6px 5px;margin:7px -5px;border-radius:7px;cursor:pointer}.bar:hover,.bar.selected{background:#f0ecfa}.bar:focus-visible{outline:2px solid var(--purple)}.bar-title{display:flex;justify-content:space-between;gap:10px;font-size:12px;margin-bottom:6px}.bar-title span:first-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.track{height:8px;border-radius:8px;background:#e8efed;overflow:hidden}.fill{height:100%;border-radius:8px;background:linear-gradient(90deg,var(--purple),#937ad1)}.results{min-width:0}.table-wrap{overflow:auto;max-height:565px}table{border-collapse:collapse;width:100%;font-size:12px}th{position:sticky;top:0;background:#f4f8f7;color:#607176;text-align:left;font-size:10px;letter-spacing:.55px;text-transform:uppercase;z-index:1}th,td{padding:11px 12px;border-bottom:1px solid #e8efed;vertical-align:top}tbody tr:hover{background:#f6faf9}.code{font-family:Consolas,monospace;color:#375158}.pill{display:inline-block;border-radius:16px;padding:4px 8px;font-size:11px;font-weight:700}.pill.alert{background:#fceae6;color:#a73d2e}.pill.info{background:#edf3fa;color:#37678e}.hours{font-weight:800;color:#a25024}.empty{color:var(--muted);text-align:center;padding:45px!important}.hidden{display:none!important}@media(max-width:950px){.filters{grid-template-columns:1fr 1fr}.query{grid-column:span 2}.metrics{grid-template-columns:1fr 1fr}.grid{grid-template-columns:1fr}.hero{align-items:start;flex-direction:column}}@media(max-width:600px){.page{padding:18px 12px}.top{padding:12px}.subtitle,.user{display:none}.filters,.metrics{grid-template-columns:1fr}.query{grid-column:auto}.hero h1{font-size:28px}.top a{padding:7px}.oracle{white-space:normal}}
+  </style>
+  <style>.export{border:1px solid #c8d7d4;background:#fff;color:#2d5f5a;border-radius:6px;padding:6px 9px;margin-right:9px;font:700 11px inherit;cursor:pointer}.export:hover{background:#edf7f4}.export:disabled{opacity:.5;cursor:default}.filters{grid-template-columns:repeat(4,minmax(180px,1fr));padding:22px;gap:16px}.filters .query{align-self:end}.filters .hint{margin-top:2px}.function-picker{position:relative}.function-trigger{width:100%;height:38px;border:1px solid #cbd9d6;border-radius:7px;background:#fbfdfc;padding:0 10px;display:flex;align-items:center;justify-content:space-between;color:var(--ink);font:inherit;cursor:pointer}.function-trigger:hover,.function-picker.open .function-trigger{border-color:var(--teal);box-shadow:0 0 0 3px #67bdb022}.function-summary{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}.function-caret{color:#55706b;font-size:11px}.function-menu{display:none;position:absolute;z-index:8;top:calc(100% + 6px);left:0;right:0;max-height:260px;overflow:auto;padding:8px;background:#fff;border:1px solid #bfd1cd;border-radius:9px;box-shadow:0 14px 28px #17392b28}.function-picker.open .function-menu{display:block}.function-menu label{display:flex!important;align-items:center;gap:8px;padding:7px 6px!important;margin:0!important;color:#263d41!important;font-size:12px!important;font-weight:500!important;cursor:pointer}.function-menu label:hover{background:#eef7f5}.function-menu input{width:auto!important;height:auto!important;margin:0!important}.function-menu .all-functions{border-bottom:1px solid #e0ebe8;margin-bottom:5px;font-weight:700!important}.cargo-native{display:none!important}</style>
+  <style>.manage{border:1px solid #b9cac7;background:#f7fbfa;color:#17655d;border-radius:5px;padding:5px 7px;font:700 11px inherit;cursor:pointer}.modal-backdrop{position:fixed;inset:0;background:#10252299;display:grid;place-items:center;z-index:10}.modal-card{width:min(620px,94vw);background:#fff;border-radius:13px;padding:20px;box-shadow:0 20px 60px #0005}.modal-card h2{margin:0 0 5px}.modal-grid{display:grid;grid-template-columns:1fr 1fr;gap:11px;margin:15px 0}.modal-grid label{font-size:12px;font-weight:700;color:#54666a}.modal-grid input,.modal-grid select,.modal-grid textarea{display:block;width:100%;margin-top:5px;border:1px solid #cbd9d6;border-radius:6px;padding:8px;font:inherit}.modal-grid textarea{min-height:70px;resize:vertical}.modal-grid .wide{grid-column:1/-1}.modal-actions{display:flex;justify-content:flex-end;gap:9px}.modal-actions button{padding:9px 13px;border-radius:6px;border:1px solid #bbc9c7;background:#fff;cursor:pointer;font-weight:700}.modal-actions .save{background:#007f75;color:#fff;border-color:#007f75}</style>
+  <style>
+    .filter-heading{grid-column:1/-1;margin:0;font-size:15px}
+    .result-filters{box-shadow:none}
+    .result-filters .hint{margin:0}
+    .query-summary{margin:0 0 16px}
+    .query-context{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 18px;margin-bottom:12px}
+    .query-context h2{margin:0;font-size:16px}
+    .query-context p{margin:0;color:#52666a;font-size:12px}
+    .query-summary .metrics{margin:0}
+    .metric-label{display:block;font-size:12px;color:#52666a;font-weight:600}
+    .metric strong{font-variant-numeric:tabular-nums;line-height:1.2}
+    .metric small{color:#52666a}
+    .metric-details{display:flex;flex-wrap:wrap;gap:8px 16px;margin:12px 0 0;padding:0;list-style:none;color:#52666a;font-size:12px}
+    .metric-details strong{color:var(--ink)}
+    #gestion-modal .modal-card{max-height:94vh;overflow:auto}
+    #g-last-edit,#g-history-status{color:var(--muted);font-size:12px;margin:7px 0}
+    .gestion-history{margin:0 0 16px;border-top:1px solid var(--line);padding-top:12px}
+    .gestion-history summary{cursor:pointer;color:var(--teal);font-weight:600}
+    .gestion-history ol{padding-left:22px;margin:10px 0}
+    .gestion-history li{margin-bottom:8px;overflow-wrap:anywhere}
+    .gestion-history li ul{padding-left:18px;margin-top:5px}
+    #presence-grid{grid-template-columns:minmax(0,1fr)}
+    #presence-grid > .card{min-width:0}
+    #presence-grid .card-head,.sector-filter-panel .card-head{flex-wrap:wrap;gap:8px}
+    .card-actions{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+    #presence-grid .table-wrap:focus-visible{outline:2px solid var(--teal);outline-offset:-2px}
+    #presentes-ahora-table{min-width:620px}
+    #table{min-width:820px}
+    .pill.present{background:#e3f4ee;color:#17634f}
+    .pill.warning{background:#fff2d9;color:#775011}
+    .pill.neutral{background:#edf1f0;color:#43565a}
+    .sector-filter-panel{margin:14px 0}
+    .sector-help{margin:12px 18px 0;color:var(--muted);font-size:12px}
+    .sector-bars{display:grid;gap:7px;padding:10px 18px 14px;max-height:360px;overflow:auto}
+    .sector-bar{display:grid;grid-template-columns:minmax(9rem,18rem) minmax(0,1fr) minmax(13rem,auto);align-items:center;gap:10px;border:1px solid transparent;background:#f7faf9;border-radius:7px;padding:8px 10px;text-align:left;cursor:pointer;color:var(--ink)}
+    .sector-bar b{font-size:12px;overflow-wrap:anywhere}
+    .sector-bar:hover{background:#edf7f4}
+    .sector-bar.selected{background:#e4f5f0;border-color:var(--teal)}
+    .sector-segments{display:flex;min-width:0;height:10px;border-radius:6px;background:#e8efed;overflow:hidden}
+    .sector-segments .seg{flex:none;height:100%}
+    .sector-segments .present{background:#177462}
+    .sector-segments .absent{background:#a94c49}
+    .sector-counts{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px 8px;font-size:11px;font-variant-numeric:tabular-nums}
+    .sector-counts span{white-space:nowrap}
+    .sector-counts .present-count{color:#17634f}
+    .sector-counts .absence-count{color:#903d39}
+    .collapse-sector,.grid-toggle{border:1px solid #c8d7d4;background:#fff;color:#2d5f5a;border-radius:6px;padding:5px 9px;cursor:pointer}
+    .collapse-sector:focus-visible,.grid-toggle:focus-visible,.sector-bar:focus-visible,.sort-button:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+    .sort-button{padding:0;border:0;background:none;color:inherit;cursor:pointer;font:inherit;text-align:left;text-transform:inherit;letter-spacing:inherit}
+    @media (max-width:950px){.filters{grid-template-columns:repeat(2,minmax(0,1fr))}}
+    @media (max-width:680px){.sector-bar{grid-template-columns:minmax(0,1fr);gap:5px}.sector-counts{justify-content:flex-start}}
+    @media (max-width:600px){.filters{grid-template-columns:minmax(0,1fr)}}
+  </style>
+  <style>
+    /* Refinamiento visual: jerarquía, estados y navegación */
+    .tabs{width:100%;max-width:760px;align-items:stretch;background:transparent;padding:0;gap:8px}
+    .tabs button{flex:1;border:1px solid var(--line);background:var(--paper);box-shadow:0 4px 12px #16352b0b;min-height:44px}
+    .tabs button::before{display:inline-block;margin-right:7px;font-size:15px;vertical-align:-1px}
+    .tabs button[data-view="ausencias"]::before{content:'◉'}
+    .tabs button[data-view="informes"]::before{content:'▤'}
+    .tabs button[data-view="jornadas"]::before{content:'◷'}
+    .tabs button.active{background:var(--teal);color:#fff;border-color:var(--teal);box-shadow:0 8px 18px #007f7530}
+    .filters{position:relative}
+    .filter-heading{display:flex;align-items:center;gap:8px;color:var(--ink)}
+    .filter-heading::before{content:'⚙';font-size:16px;color:var(--teal)}
+    .status{padding:8px 11px;border-left:3px solid var(--teal);background:#eaf5f2;border-radius:0 6px 6px 0}
+    .status.error{border-left-color:var(--red);background:#fff0ed}
+    .metric{transition:transform .18s ease,box-shadow .18s ease}
+    .metric:hover{transform:translateY(-2px);box-shadow:0 12px 24px #17392b18}
+    .card-head h2{display:flex;align-items:center;gap:7px}
+    .card-head h2::before{content:'•';color:var(--teal);font-size:22px;line-height:0}
+    .empty{background:#fafdfc}
+    @media(max-width:680px){.tabs{display:grid;grid-template-columns:1fr}.tabs button{width:100%}.card-actions{width:100%}.card-actions .export{margin-right:0}}
+  </style>
+</head>
+<body>
+  <header class="top"><div class="brand">Vig<span>IA</span></div><div class="divider"></div><div class="subtitle">Control de presencia</div><div class="top-spacer"></div><div class="user" id="user">Validando acceso…</div><button class="logout" id="config-ausentismo" type="button">Configurar ausentismo</button><a href="/selector">Selector</a><button class="logout" id="logout">Salir</button></header>
+  <main class="page">
+    <section class="hero"><div><h1>Control de presencia</h1><p>Ausencias por intervalo, jornadas extensas e informes.</p></div></section>
+    <nav class="tabs"><button class="active" data-view="ausencias">Ausencias por intervalo</button><button data-view="informes">Informes</button><button data-view="jornadas">Jornadas extensas</button></nav>
+    <section class="filters" aria-labelledby="query-filters-title">
+      <h2 class="filter-heading" id="query-filters-title">Consultar presencias</h2>
+      <div class="field absence-field"><label for="desde">Desde</label><input id="desde" type="datetime-local"></div><div class="field absence-field"><label for="hasta">Hasta</label><input id="hasta" type="datetime-local"></div>
+      <div class="field jornadas-field hidden"><label for="fecha-desde">Desde</label><input id="fecha-desde" type="date"></div><div class="field jornadas-field hidden"><label for="fecha-hasta">Hasta</label><input id="fecha-hasta" type="date"></div>
+      <div class="field"><label for="sector">Sector</label><select id="sector"><option value="ALL">Todos los sectores</option></select></div><div class="field"><label>Funciones</label><div class="function-picker" id="cargo-picker"><button class="function-trigger" id="cargo-toggle" type="button"><span class="function-summary" id="cargo-summary">Todas las funciones</span><span class="function-caret">▼</span></button><div class="function-menu" id="cargo-list"></div><select id="cargo" class="cargo-native" multiple></select></div></div><div class="field"><label for="grupo">Propio / externo</label><select id="grupo"><option value="ALL">Todos</option></select></div><div class="field"><label for="persona">Legajo o apellido</label><input id="persona" placeholder="Opcional"></div>
+      <button id="query" class="query" type="button">Consultar</button>
+      <p class="hint" id="hint">El intervalo considera el ingreso teórico del turno y las fichadas que coinciden con el período.</p>
+    </section>
+    <div class="status" id="status" role="status"></div>
+    <section class="query-summary hidden" id="query-summary" aria-labelledby="query-summary-title">
+      <div class="query-context">
+        <h2 id="query-summary-title">Resumen de la consulta</h2>
+        <p id="query-period"></p>
+        <p>Información actualizada · <span id="query-timestamp"></span></p>
+        <p id="query-scope"></p>
+      </div>
+      <div class="metrics" id="metrics"></div>
+      <ul class="metric-details" id="metric-details" aria-label="Indicadores complementarios"></ul>
+    </section>
+    <section class="filters result-filters" id="result-filters" aria-labelledby="result-filters-title">
+      <h2 class="filter-heading" id="result-filters-title">Filtrar resultados</h2>
+      <p class="hint">El estado operativo filtra ambas grillas. El tipo de ausencia y el estado de gestión se aplican a los casos sin presencia.</p>
+      <div class="field">
+        <label for="estado-filter">Estado operativo</label>
+        <select id="estado-filter" disabled><option value="">Todos los estados</option></select>
+      </div>
+      <div class="field">
+        <label for="ausencia-filter">Tipo de ausencia</label>
+        <select id="ausencia-filter" disabled><option value="">Todos los tipos de ausencia</option></select>
+      </div>
+      <div class="field">
+        <label for="gestion-filter">Estado de gestión</label>
+        <select id="gestion-filter" disabled>
+          <option value="">Todos los estados de gestión</option>
+          <option value="PENDIENTE">Pendiente</option>
+          <option value="VALIDADO">Validado</option>
+          <option value="AUSENCIA PREVISTA">Ausencia prevista</option>
+          <option value="NO CONSIDERAR">No considerar</option>
+        </select>
+      </div>
+    </section>
+    <section id="presence-sector-filter" class="card sector-filter-panel hidden" aria-labelledby="presence-sector-title">
+      <div class="card-head">
+        <h2 id="presence-sector-title">Resumen por sector</h2>
+        <div class="card-actions">
+          <span id="sector-selection" aria-live="polite"></span>
+          <button type="button" class="collapse-sector hidden" id="sector-clear">Quitar filtro de sector</button>
+          <button type="button" class="collapse-sector" id="sector-toggle" aria-expanded="true" aria-controls="sector-filter-content">Contraer</button>
+        </div>
+      </div>
+      <div id="sector-filter-content">
+        <p class="sector-help">Elegí un sector para filtrar ambas grillas. Las barras muestran los resultados de la consulta completa.</p>
+        <div class="sector-bars" id="sector-bars"></div>
+      </div>
+    </section>
+    <section class="grid" id="presence-grid">
+      <article class="card hidden" id="presentes-ahora-card">
+        <div class="card-head">
+          <h2 id="presentes-title">Fichadas del intervalo</h2>
+          <div class="card-actions"><button class="export" id="presentes-export" type="button" disabled>Exportar presentes a Excel</button><span id="presentes-ahora-subtitle"></span> <button type="button" class="grid-toggle" id="presentes-toggle" aria-controls="presentes-wrap" aria-expanded="true">Contraer</button></div>
+        </div>
+        <div class="table-wrap" id="presentes-wrap" role="region" aria-labelledby="presentes-title" tabindex="0"><table id="presentes-ahora-table"></table></div>
+      </article>
+      <article class="card results">
+        <div class="card-head">
+          <h2 id="result-title">Casos sin presencia registrada</h2>
+          <div class="card-actions"><button class="export" id="export" type="button" disabled>Exportar Excel</button><span id="result-subtitle">Sin consultar</span> <button type="button" class="grid-toggle" id="result-toggle" aria-controls="result-wrap" aria-expanded="true">Contraer</button></div>
+        </div>
+        <div class="table-wrap" id="result-wrap" role="region" aria-labelledby="result-title" tabindex="0"><table id="table"></table></div>
+      </article>
+    </section>
+    <section class="card hidden" id="report-panel"><div class="card-head"><h2>Resumen para enviar</h2><div><button class="export" id="report-copy" type="button">Copiar texto</button><button class="export" id="report-export" type="button">Exportar Excel</button></div></div><div style="padding:18px"><textarea id="report-text" style="width:100%;min-height:260px;border:1px solid #cbd9d6;border-radius:8px;padding:12px;font:13px Consolas,monospace;line-height:1.45"></textarea><div class="table-wrap" style="margin-top:16px"><table id="report-table"></table></div></div></section>
+    <div class="modal-backdrop hidden" id="gestion-modal">
+      <section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="gestion-title">
+        <h2 id="gestion-title">Gestión de ausencia</h2>
+        <div id="gestion-persona"></div>
+        <p id="g-last-edit"></p>
+        <div class="modal-grid">
+          <label>Estado de gestión<select id="g-estado"><option>PENDIENTE</option><option>VALIDADO</option><option>AUSENCIA PREVISTA</option><option>NO CONSIDERAR</option></select></label>
+          <label>Tipo de ausencia<select id="g-tipo"><option value="">Seleccione...</option><option>Ausencia injustificada</option><option>Enfermedad</option><option>Accidente</option><option>Vacaciones</option><option>Franco</option><option>Licencia</option><option>Ausencia prevista</option><option>Otro</option></select></label>
+          <label class="wide">Motivo<input id="g-motivo" maxlength="500"></label>
+          <label>Fecha de retorno<input id="g-retorno" type="date"></label>
+          <label>Próxima citación<input id="g-citacion" type="date"></label>
+          <label class="wide">Observación<textarea id="g-observacion" maxlength="2000"></textarea></label>
+          <label><input id="g-prolongada" type="checkbox"> Ausencia prolongada</label>
+        </div>
+        <details class="gestion-history hidden" id="g-history">
+          <summary>Historial de gestión</summary>
+          <p id="g-history-status" role="status"></p>
+          <ol id="g-history-list"></ol>
+          <button class="manage hidden" id="g-history-more" type="button">Ver cambios anteriores</button>
+        </details>
+        <p class="status" id="g-status" role="status"></p>
+        <div class="modal-actions">
+          <button id="g-cancelar" type="button">Cancelar</button>
+          <button class="save" id="g-guardar" type="button">Guardar gestión</button>
+        </div>
+      </section>
+    </div>
+    <div class="modal-backdrop hidden" id="config-modal"><section class="modal-card"><h2>Configuración de ausentismo</h2><p id="config-summary" style="color:#607176;margin:4px 0 16px"></p><div class="modal-grid"><label class="wide">Importar catálogo SAP o códigos por legajo<input id="config-file" type="file" accept=".xlsx,.xls"></label><div class="wide" style="font-size:12px;color:#607176">La planilla se identifica automáticamente por sus encabezados. La importación reemplaza el catálogo o la asignación de legajos anterior, según corresponda.</div></div><div class="modal-actions"><button id="config-cancelar" type="button">Cerrar</button><button class="save" id="config-importar" type="button">Importar planilla</button></div></section></div>
+  </main>
+  <script>
+  (()=>{const $=id=>document.getElementById(id), state={view:'ausencias',filters:{},data:[],response:null,activeSector:'',sort:{key:'',direction:1}}; const esc=v=>String(v??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c])); const date=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; const dateTime=(d,end=false)=>`${date(d)}T${end?'23:59':'00:00'}`; const n=v=>new Intl.NumberFormat('es-AR',{maximumFractionDigits:2}).format(Number(v||0));
+  function status(msg,error=false){$('status').textContent=msg;$('status').classList.toggle('error',error)} async function api(url){const r=await fetch(url,{credentials:'same-origin'});if(r.status===401){location.href='/login?next=/control-presencia';return null}const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.detail||'No se pudo completar la consulta.');return d}
+  function fill(id, values, defaultLabel = '') {
+    const select = $(id);
+    const current = [...select.selectedOptions].map(option => option.value);
+    select.replaceChildren();
+    if (!select.multiple) select.add(new Option(defaultLabel, 'ALL'));
+    for (const value of values || []) {
+      const option = new Option(value, value);
+      option.selected = current.includes(value);
+      select.add(option);
+    }
+    if (!select.multiple && !current.includes(select.value)) select.value = 'ALL';
+  }
+  function renderCargoChecklist(){const selected=[...$('cargo').selectedOptions].map(option=>option.value),options=[...$('cargo').options],summary=!selected.length?'Todas las funciones':selected.length===1?selected[0]:`${selected.length} funciones seleccionadas`;$('cargo-summary').textContent=summary;$('cargo-summary').title=selected.join(' · ')||summary;$('cargo-list').innerHTML=`<label class="all-functions"><input type="checkbox" data-cargo-all ${!selected.length?'checked':''}> Todas las funciones</label>`+options.map(option=>`<label><input type="checkbox" data-cargo-value="${esc(option.value)}" ${selected.includes(option.value)?'checked':''}> ${esc(option.textContent)}</label>`).join('')}
+  function refreshFunctions(){const sector=$('sector').value;const map=state.filters.sector_funciones||{};const values=sector==='ALL'?(state.filters.funciones||[]):(map[sector]||[]);fill('cargo',values);renderCargoChecklist();fill('grupo',state.filters.grupos||[],'Todos los grupos')}
+  function initialDates(){const now=new Date(), start=new Date(now);start.setHours(5,0,0,0);$('desde').value=`${date(start)}T05:00`;$('hasta').value=`${date(now)}T${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;const f=new Date(now);f.setDate(f.getDate()-7);$('fecha-desde').value=date(f);$('fecha-hasta').value=date(now)}
+  const resultFilterIds = ['estado-filter', 'ausencia-filter', 'gestion-filter'];
+  const presentColumns = [['legajo','Legajo'], ['nombre','Empleado'], ['sector','Sector'], ['entrada_real','Ingreso'], ['salida_real','Salida'], ['estado','Estado operativo']];
+  const absenceColumns = [
+    ['legajo','Legajo'], ['nombre','Empleado'], ['sector','Sector'], ['funcion','Función'],
+    ['codigo_personal','Código personal'], ['semaforo','Nivel'], ['plan_horario','Plan horario'],
+    ['ingreso_teorico','Ingreso teórico'], ['codigo','Código ausencia'], ['estado','Estado operativo'],
+    ['comentario','Comentario'], ['motivo','Motivo'], ['ultima_entrada','Entrada real'], ['ultima_salida','Salida real'],
+  ];
+  const longShiftColumns = [
+    ['fecha','Fecha'], ['legajo','Legajo'], ['nombre','Empleado'], ['sector','Sector'], ['funcion','Función'],
+    ['hs_trabajadas','Hs. trabajadas'], ['entrada','Entrada real'], ['salida','Salida real'], ['comentario','Comentario'],
+  ];
+  const managementColumn = ['gestion_estado','Estado de gestión'];
+  const detailColumns = () => state.view === 'ausencias' ? absenceColumns : longShiftColumns;
+  const presentSort = {key:'nombre', direction:1};
+  const sectorOf = row => row.sector || 'Sin sector';
+  const presentStatus = row => row.estado || 'PRESENTE AHORA';
+  const gestionStatus = row => row.gestion?.estado || 'PENDIENTE';
+
+  function presentCellText(row, key) {
+    if (key === 'estado') return presentStatus(row);
+    if (key === 'salida_real') return row[key] || 'Sin salida';
+    return row[key] || '—';
+  }
+
+  function detailCellText(row, key) {
+    if (key === managementColumn[0]) return gestionStatus(row);
+    if (key === 'hs_trabajadas') return `${n(row[key])} h`;
+    return row[key] ?? '—';
+  }
+
+  function absenceOption(row) {
+    const code = String(row.codigo ?? '').trim();
+    const reason = String(row.motivo ?? '').trim();
+    const validCode = code && !/^0+$/.test(code);
+    if (validCode) return {value:'codigo:'+code, label:reason ? code+' · '+reason : code};
+    if (reason) return {value:'motivo:'+reason, label:reason};
+    return {value:'sin-ausencia', label:'Sin ausencia informada'};
+  }
+
+  function updateResultOptions(id, options, defaultLabel) {
+    const select = $(id), previous = select.value;
+    select.replaceChildren(new Option(defaultLabel, ''));
+    for (const [value, label] of [...options].sort((a,b)=>a[1].localeCompare(b[1],'es',{numeric:true}))) {
+      select.add(new Option(label, value));
+    }
+    if (options.has(previous)) select.value = previous;
+  }
+
+  function loadResultFilters(data) {
+    const states = new Map();
+    for (const row of data.presentes_ahora || []) states.set(presentStatus(row), presentStatus(row));
+    const absenceTypes = new Map();
+    for (const row of data.rows || []) {
+      if (row.estado) states.set(row.estado, row.estado);
+      const {value, label} = absenceOption(row);
+      if (!absenceTypes.has(value) || label.length > absenceTypes.get(value).length) absenceTypes.set(value, label);
+    }
+    updateResultOptions('estado-filter', states, 'Todos los estados');
+    updateResultOptions('ausencia-filter', absenceTypes, 'Todos los tipos de ausencia');
+    for (const id of resultFilterIds) $(id).disabled = false;
+  }
+
+  function matchesResultFilters(row) {
+    const statusFilter = $('estado-filter').value;
+    const absenceFilter = $('ausencia-filter').value;
+    const managementFilter = $('gestion-filter').value;
+    return (!statusFilter || row.estado === statusFilter)
+      && (!absenceFilter || absenceOption(row).value === absenceFilter)
+      && (!managementFilter || gestionStatus(row) === managementFilter);
+  }
+
+  function clearView() {
+    state.data = [];
+    state.presentesVisibles = [];
+    state.response = null;
+    state.activeSector = '';
+    $('query-summary').classList.add('hidden');
+    $('metrics').innerHTML = '';
+    $('metric-details').innerHTML = '';
+    $('presence-sector-filter').classList.add('hidden');
+    $('presentes-ahora-card').classList.add('hidden');
+    $('result-subtitle').textContent = 'Sin consultar';
+    $('table').innerHTML = '<tbody><tr><td class="empty">Aún no se realizó una consulta.</td></tr></tbody>';
+    $('report-table').innerHTML = '';
+    $('report-text').value = '';
+    $('export').disabled = true;
+    $('presentes-export').disabled = true;
+    for (const id of resultFilterIds) {
+      $(id).value = '';
+      $(id).disabled = true;
+    }
+    status('Configure los filtros y presione Consultar.');
+  }
+
+  function renderPresentes(data) {
+    const card = $('presentes-ahora-card');
+    card.classList.toggle('hidden', state.view !== 'ausencias');
+    if (state.view !== 'ausencias') return;
+    const statusFilter = $('estado-filter').value;
+    const all = data.presentes_ahora || [];
+    const rows = all.filter(row => (!state.activeSector || sectorOf(row) === state.activeSector)
+      && (!statusFilter || presentStatus(row) === statusFilter));
+    rows.sort((a,b) => String(a[presentSort.key] ?? '').localeCompare(String(b[presentSort.key] ?? ''), 'es', {numeric:true}) * presentSort.direction);
+    state.presentesVisibles = rows;
+    $('presentes-export').disabled = !rows.length;
+    $('presentes-ahora-subtitle').textContent = `${n(rows.length)} de ${n(all.length)} registros`;
+    const headers = presentColumns.map(([key, label]) => {
+      const active = presentSort.key === key;
+      const order = active ? (presentSort.direction === 1 ? 'ascending' : 'descending') : 'none';
+      const arrow = active ? (presentSort.direction === 1 ? ' ▲' : ' ▼') : '';
+      return `<th aria-sort="${order}"><button type="button" data-present-sort="${key}" class="sort-button">${label}${arrow}</button></th>`;
+    }).join('');
+    const rowsHtml = rows.map(row => `<tr>${presentColumns.map(([key]) => {
+      const value = esc(presentCellText(row, key));
+      return key === 'estado' ? `<td><span class="pill info">${value}</span></td>` : `<td>${value}</td>`;
+    }).join('')}</tr>`).join('');
+    const empty = '<tr><td colspan="6" class="empty">No hay presentes para los filtros aplicados.</td></tr>';
+    $('presentes-ahora-table').innerHTML = `<thead><tr>${headers}</tr></thead><tbody>${rowsHtml || empty}</tbody>`;
+  }
+
+  function renderSectors(data) {
+    const panel = $('presence-sector-filter');
+    panel.classList.toggle('hidden', state.view !== 'ausencias');
+    $('sector-selection').textContent = state.activeSector ? `Filtrado: ${state.activeSector}` : 'Todos los sectores';
+    $('sector-clear').classList.toggle('hidden', !state.activeSector);
+    if (state.view !== 'ausencias') return;
+    const counts = new Map();
+    for (const [key, rows] of [['present',data.presentes_ahora || []], ['absent',data.rows || []]]) {
+      for (const row of rows) {
+        const sector = sectorOf(row);
+        if (!counts.has(sector)) counts.set(sector,{present:0,absent:0});
+        counts.get(sector)[key]++;
+      }
+    }
+    $('sector-bars').innerHTML = [...counts].sort((a,b)=>a[0].localeCompare(b[0],'es')).map(([sector, counts]) => {
+      const selected = state.activeSector === sector;
+      const total = counts.present + counts.absent || 1;
+      return `<button type="button" class="sector-bar${selected ? ' selected' : ''}" data-sector-filter="${esc(sector)}" aria-pressed="${selected}"><b>${esc(sector)}</b><span class="sector-counts"><span>${n(counts.present)} presentes</span><span>${n(counts.absent)} ausentes</span></span><span class="sector-segments"><span class="seg present" style="width:${counts.present * 100 / total}%"></span><span class="seg absent" style="width:${counts.absent * 100 / total}%"></span></span></button>`;
+    }).join('') || '<div class="empty">Sin datos por sector para la consulta.</div>';
+  }
+
+  function formatQueryPeriod(value) {
+    if (!value) return '—';
+    const [day, hour] = value.split('T');
+    return day.split('-').reverse().join('/') + (hour ? ' ' + hour.slice(0,5) : '');
+  }
+
+  function renderQueryContext(data) {
+    const first = data.desde || data.fecha_desde;
+    const last = data.hasta || data.fecha_hasta;
+    $('query-period').textContent = `${formatQueryPeriod(first)} a ${formatQueryPeriod(last)}`;
+    const timestamp = data.consultado_en ? new Date(data.consultado_en) : null;
+    if (timestamp && Number.isFinite(timestamp.getTime())) {
+      const dateLabel = new Intl.DateTimeFormat('es-AR', {
+        dateStyle:'short', timeStyle:'short', timeZone:'America/Argentina/Buenos_Aires',
+      }).format(timestamp);
+      $('query-timestamp').textContent = `Consultado el ${dateLabel}`;
+    } else {
+      $('query-timestamp').textContent = 'Hora de consulta no informada';
+    }
+    $('query-summary').classList.remove('hidden');
+  }
+
+  function renderMetrics(data) {
+    const indicators = data.indicadores || {};
+    const sap = data.alcance_sap || {};
+    const active = data.presentes_ahora || [];
+    const rows = data.rows || [];
+    let cards;
+    let details = [];
+    if (state.view === 'ausencias') {
+      cards = [
+        ['Legajos SAP', sap.legajos, 'Con registro en las fechas y el alcance consultados'],
+        ['Fichadas del intervalo', active.length, 'Personas con ingreso registrado dentro del intervalo consultado'],
+        ['Sin presencia física', indicators.sin_presencia_detectada, 'Incluye ausencias informadas y Home Office'],
+        ['Fuera del rango horario', sap.fuera_de_rango, 'Con inicio teórico fuera del intervalo y sin fichada coincidente'],
+      ];
+      details = [
+        ['Legajos incluidos en el intervalo', data.universo],
+        ['Presentes durante el intervalo', indicators.presentes],
+        ['Home Office', indicators.home_office],
+        ['Tardanzas mayores a 30 min', indicators.presentes_con_retraso],
+        ['Ingresos fuera de horario', indicators.fuera_de_horario],
+        ['Ausencias programadas excluidas', indicators.ausencias_programadas],
+        ['Legajos sin horario teórico SAP', sap.sin_horario_teorico],
+      ];
+    } else {
+      const max = rows.reduce((highest, row) => Math.max(highest, Number(row.hs_trabajadas || 0)), 0);
+      cards = [
+        ['Universo', data.universo, 'Legajos activos consultados'],
+        ['Jornadas extensas', rows.length, 'Registros que superan el umbral'],
+        ['Máxima jornada', `${n(max)} h`, 'Horas trabajadas'],
+        ['Umbral', `${data.umbral_horas || 15} h`, 'Criterio aplicado'],
+      ];
+    }
+    $('metrics').innerHTML = cards.map(([label, value, description]) => {
+      const formatted = typeof value === 'number' ? n(value) : value ?? '—';
+      return `<article class="metric"><span class="metric-label">${esc(label)}</span><strong>${esc(formatted)}</strong><small>${esc(description)}</small></article>`;
+    }).join('');
+    $('metric-details').innerHTML = details
+      .filter(([, value]) => value != null)
+      .map(([label, value]) => `<li>${esc(label)} <strong>${n(value)}</strong></li>`).join('');
+    $('metrics').classList.remove('hidden');
+    $('metric-details').classList.toggle('hidden', !$('metric-details').innerHTML);
+  }
+
+  function render(data){
+    state.response = data;
+    const allRows = data.rows || [];
+    const rows = allRows.filter(row => (!state.activeSector || sectorOf(row) === state.activeSector)
+      && (state.view !== 'ausencias' || matchesResultFilters(row)));
+    renderPresentes(data);
+    renderSectors(data);
+    if(state.sort.key){const key=state.sort.key;rows.sort((a,b)=>{const av=a[key]??'',bv=b[key]??'';const an=Number(av),bn=Number(bv);const diff=Number.isFinite(an)&&Number.isFinite(bn)&&String(av).trim()!==''&&String(bv).trim()!==''?an-bn:String(av).localeCompare(String(bv),'es',{sensitivity:'base'});return diff*state.sort.direction})}
+    if(state.view==='jornadas') rows.forEach(row=>row.comentario=row.comentario_gestion?.comentario||'');
+    state.data = rows;
+    $('export').disabled = !rows.length;
+    $('result-subtitle').textContent = `${n(rows.length)} de ${n(allRows.length)} registros${state.activeSector ? ` · ${state.activeSector}` : ''}`;
+    const cols = detailColumns();
+    $('table').innerHTML=`<thead><tr>${cols.map(c=>`<th>${c[1]}</th>`).join('')}</tr></thead><tbody>${rows.length?rows.map(r=>`<tr>${cols.map(([key])=>{let value=esc(detailCellText(r,key));if(key==='estado')value=`<span class="pill ${r.motivo?'alert':'info'}">${value}</span>`;else if(key==='hs_trabajadas')value=`<span class="hours">${value}</span>`;return `<td class="${['legajo','fecha'].includes(key)?'code':''}">${value}</td>`}).join('')}</tr>`).join(''):`<tr><td class="empty" colspan="${cols.length + 1}">No se encontraron registros para los filtros seleccionados.</td></tr>`}</tbody>`;
+    document.querySelectorAll('#table th').forEach((th,index)=>{const key=cols[index][0],active=state.sort.key===key;th.style.cursor='pointer';th.title='Ordenar por '+cols[index][1];th.setAttribute('aria-sort',active?(state.sort.direction===1?'ascending':'descending'):'none');th.textContent=`${cols[index][1]}${active?(state.sort.direction===1?' ▲':' ▼'):''}`;th.onclick=()=>{state.sort.direction=state.sort.key===key?-state.sort.direction:1;state.sort.key=key;render(state.response)}});
+    if(state.view==='ausencias'){const head=document.querySelector('#table thead tr'),body=document.querySelector('#table tbody');if(head)head.insertAdjacentHTML('beforeend','<th>Estado de gestión</th>');if(body)[...body.querySelectorAll('tr')].forEach((tr,index)=>{if(!rows[index])return;const cell=document.createElement('td'),button=document.createElement('button');button.className='manage';button.type='button';button.textContent=gestionStatus(rows[index]);button.onclick=()=>openGestion(rows[index]);cell.append(button);tr.append(cell)})}
+    if(state.view==='jornadas'){const head=document.querySelector('#table thead tr'),body=document.querySelector('#table tbody');if(head)head.insertAdjacentHTML('beforeend','<th>Acción</th>');if(body)[...body.querySelectorAll('tr')].forEach((tr,index)=>{if(!rows[index])return;const cell=document.createElement('td'),button=document.createElement('button');button.className='manage';button.type='button';button.textContent='Comentar';button.onclick=()=>openJornadaComentario(rows[index]);cell.append(button);tr.append(cell)})}
+  }
+  function formatHistoryValue(value){if(value===null||value===undefined||value==='')return '—';if(typeof value==='object')return Object.entries(value).filter(([key])=>!['version','updated_at','updated_by'].includes(key)).map(([key,val])=>`${key}: ${val??'—'}`).join(' · ');return String(value)}
+  function renderGestionHistory(data, append=false){const box=$('g-history'),list=$('g-history-list'),statusEl=$('g-history-status'),more=$('g-history-more');if(!append)list.replaceChildren();const cambios=data?.cambios||[];if(!cambios.length&&!append){box.classList.remove('hidden');statusEl.textContent='Sin cambios registrados.';more.classList.add('hidden');return}box.classList.remove('hidden');statusEl.textContent=`${list.children.length+cambios.length} cambio${list.children.length+cambios.length===1?'':'s'} registrado${list.children.length+cambios.length===1?'':'s'}.`;for(const cambio of cambios){const li=document.createElement('li');const nuevo=cambio.nuevo||{},anterior=cambio.anterior||{};const cambiosTexto=Object.keys(nuevo).filter(k=>!['version','updated_at','updated_by'].includes(k)&&String(nuevo[k]??'')!==String(anterior[k]??'')).map(k=>`${k}: ${formatHistoryValue(anterior[k])} → ${formatHistoryValue(nuevo[k])}`).join(' · ');li.textContent=`${cambio.fecha_actualizacion||'Fecha no informada'} · ${cambio.usuario||'Usuario no informado'} · ${cambiosTexto||'Registro creado'}`;list.append(li)}if(data?.siguiente){more.dataset.cursor=data.siguiente;more.classList.remove('hidden')}else more.classList.add('hidden')}
+  async function loadGestionHistory(row, cursor=null){const box=$('g-history'),statusEl=$('g-history-status');box.classList.remove('hidden');statusEl.textContent='Cargando historial…';const params=new URLSearchParams({legajo:row.legajo,fecha:row.fecha_gestion,turno:row.turno_gestion||'SIN_TURNO'});if(cursor)params.set('antes_de',cursor);try{const data=await api(`/api/control-presencia/ausencias/gestion/historial?${params}`);renderGestionHistory(data,Boolean(cursor))}catch(error){statusEl.textContent=error.message;$('g-history-list').replaceChildren();$('g-history-more').classList.add('hidden')}}
+  function openGestion(row){state.gestionRow=row;const g=row.gestion||{};$('gestion-persona').textContent=`${row.legajo} · ${row.nombre} · ${row.fecha_gestion} · ${row.turno_gestion}`;$('g-last-edit').textContent=g.updated_at?`Última actualización: ${g.updated_at} · ${g.updated_by||'Usuario no informado'}`:'Sin gestión registrada';$('g-estado').value=g.estado||'PENDIENTE';$('g-tipo').value=g.tipo_ausencia||'';$('g-motivo').value=g.motivo||'';$('g-retorno').value=g.fecha_retorno||'';$('g-citacion').value=g.proxima_citacion||'';$('g-observacion').value=g.observacion||'';$('g-prolongada').checked=Boolean(g.es_prolongada);$('g-history-list').replaceChildren();$('g-history-more').classList.add('hidden');$('gestion-modal').classList.remove('hidden');loadGestionHistory(row)}
+  async function saveGestion(){const row=state.gestionRow;if(!row)return;const payload={legajo:row.legajo,fecha:row.fecha_gestion,turno:row.turno_gestion,estado:$('g-estado').value,tipo_ausencia:$('g-tipo').value,motivo:$('g-motivo').value,fecha_retorno:$('g-retorno').value||null,proxima_citacion:$('g-citacion').value||null,observacion:$('g-observacion').value,es_prolongada:$('g-prolongada').checked,version:row.gestion?.version||0};const button=$('g-guardar');button.disabled=true;try{const res=await fetch('/api/control-presencia/ausencias/gestion',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});const data=await res.json().catch(()=>({}));if(!res.ok)throw Error(data.detail||'No se pudo guardar la gestión.');row.gestion=data.gestion;$('gestion-modal').classList.add('hidden');render(state.response);status('Gestión guardada.')}catch(error){status(error.message,true)}finally{button.disabled=false}}
+  async function openJornadaComentario(row){const current=row.comentario_gestion?.comentario||'',comentario=window.prompt(`Comentario para ${row.legajo} · ${row.nombre} · ${row.fecha}`,current);if(comentario===null)return;try{const res=await fetch('/api/control-presencia/jornadas-extensas/comentario',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({legajo:row.legajo,fecha:row.fecha,comentario,version:row.comentario_gestion?.version||0})}),data=await res.json().catch(()=>({}));if(!res.ok)throw Error(data.detail||'No se pudo guardar el comentario.');row.comentario_gestion=data.comentario;render(state.response);status('Comentario guardado.')}catch(error){status(error.message,true)}}
+  async function openAusentismoConfig(){try{const data=await api('/api/control-presencia/configuracion-ausentismo');if(!data)return;$('config-summary').textContent=`Catálogo SAP: ${n(data.catalogo?.cantidad)} códigos. Asignaciones personales: ${n(data.legajos?.cantidad)} legajos. Códigos programados configurados: ${n(data.programadas)}.`;$('config-file').value='';$('config-modal').classList.remove('hidden')}catch(error){status(error.message,true)}}
+  async function importAusentismoConfig(){const file=$('config-file').files[0];if(!file){status('Seleccione una planilla para importar.',true);return}const button=$('config-importar'),form=new FormData();form.append('archivo',file);button.disabled=true;button.textContent='Importando…';try{const res=await fetch('/api/control-presencia/configuracion-ausentismo/importar',{method:'POST',credentials:'same-origin',body:form}),data=await res.json().catch(()=>({}));if(!res.ok)throw Error(data.detail||'No se pudo importar la planilla.');$('config-modal').classList.add('hidden');status(`Importación realizada: ${n(data.filas)} ${data.tipo==='catalogo'?'códigos SAP':'asignaciones de legajo'}.`)}catch(error){status(error.message,true)}finally{button.disabled=false;button.textContent='Importar planilla'}}
+  function downloadGrid(rows, columns, cellText, name) {
+    if (!rows.length) {
+      status('No hay registros para exportar.', true);
+      return;
+    }
+    const header = columns.map(([, label]) => `<th>${esc(label)}</th>`).join('');
+    const body = rows.map(row => {
+      const cells = columns.map(([key]) => `<td style='mso-number-format:"\\@"'>${esc(cellText(row, key))}</td>`).join('');
+      return `<tr>${cells}</tr>`;
+    }).join('');
+    const html = `<html><meta charset="utf-8"><table><thead><tr>${header}</tr></thead><tbody>${body}</tbody></table></html>`;
+    const blob = new Blob(['\ufeff', html], {type:'application/vnd.ms-excel;charset=utf-8'});
+    const link = document.createElement('a');
+    const url = URL.createObjectURL(blob);
+    link.href = url;
+    link.download = `control_presencia_${name}_${date(new Date())}.xls`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function exportExcel() {
+    const columns = state.view === 'ausencias' ? [...detailColumns(), managementColumn] : detailColumns();
+    downloadGrid(state.data, columns, detailCellText, state.view);
+  }
+  function renderInforme(data){const rows=data.rows||[],valid=rows.filter(r=>r.gestion?.estado==='VALIDADO'),pending=rows.filter(r=>(r.gestion?.estado||'PENDIENTE')==='PENDIENTE'),shifts={};rows.forEach(row=>{const shift=row.turno_gestion||'SIN TURNO',item=shifts[shift]||(shifts[shift]={total:0,codes:{}});item.total++;const code=row.codigo||'Sin código';item.codes[code]=(item.codes[code]||0)+1});const lines=[`Informe de ausentismo`, `Período: ${(data.desde||'').replace('T',' ')} a ${(data.hasta||'').replace('T',' ')}`, '', `Se detectaron ${rows.length} casos para seguimiento: ${valid.length} validados y ${pending.length} pendientes.`];Object.entries(shifts).sort().forEach(([shift,item])=>lines.push(`Turno ${shift}: ${item.total} caso${item.total===1?'':'s'} · ${Object.entries(item.codes).map(([code,count])=>`${code}: ${count}`).join(' · ')}`));lines.push('', 'Detalle de casos validados:');(valid.length?valid:rows).slice(0,100).forEach(row=>{const g=row.gestion||{};lines.push(`${row.legajo} · ${row.nombre} · ${row.sector} · ${row.codigo||'Sin código'} · ${g.motivo||row.motivo||'Sin observación'}${g.fecha_retorno?` · Retorno: ${g.fecha_retorno}`:''}${g.proxima_citacion?` · Citación: ${g.proxima_citacion}`:''}`)});$('report-text').value=lines.join('\n');const cols=[['turno_gestion','Turno'],['legajo','Legajo'],['nombre','Empleado'],['sector','Sector'],['codigo','Código'],['estado','Situación'],['gestion_estado','Gestión'],['motivo','Motivo']];rows.forEach(row=>row.gestion_estado=row.gestion?.estado||'PENDIENTE');$('report-table').innerHTML=`<thead><tr>${cols.map(([,label])=>`<th>${label}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${cols.map(([key])=>`<td>${esc(row[key]??'—')}</td>`).join('')}</tr>`).join('')||'<tr><td class="empty" colspan="8">Sin casos para el período.</td></tr>'}</tbody>`;}
+  function mode(view) {
+    if (view === 'jornadas' && state.view !== 'jornadas') clearView();
+    if (view !== state.view && state.view === 'jornadas') state.response = null;
+    state.view = view;
+    document.querySelectorAll('.tabs button').forEach(button => button.classList.toggle('active',button.dataset.view===view));
+    const report = view === 'informes', jornadas = view === 'jornadas';
+    document.querySelectorAll('.absence-field').forEach(el => el.classList.toggle('hidden',jornadas));
+    document.querySelectorAll('.jornadas-field').forEach(el => el.classList.toggle('hidden',!jornadas));
+    $('result-filters').classList.toggle('hidden',view!=='ausencias');
+    $('presence-sector-filter').classList.toggle('hidden',view!=='ausencias');
+    $('presence-grid').classList.toggle('hidden',report);
+    $('metrics').classList.toggle('hidden',report);
+    $('metric-details').classList.toggle('hidden',report);
+    $('report-panel').classList.toggle('hidden',!report);
+    $('result-title').textContent = jornadas ? 'Jornadas con más de 15 horas' : 'No presentes y excepciones';
+    $('hint').textContent = report
+      ? 'Consulte un intervalo para generar el informe.'
+      : jornadas
+        ? 'Se informan días con más de 15 horas trabajadas registradas.'
+        : 'El intervalo considera el ingreso teórico del turno y las fichadas que coinciden con el período.';
+    if (state.response && view !== 'jornadas') {
+      loadResultFilters(state.response);
+      render(state.response);
+      renderMetrics(state.response);
+      renderInforme(state.response);
+    } else if (!state.response) clearView();
+  }
+  function params(){const p=new URLSearchParams({sector:$('sector').value,grupo:$('grupo').value,persona:$('persona').value.trim()});[...$('cargo').selectedOptions].forEach(option=>p.append('cargo',option.value));if(state.view==='jornadas'){p.set('fecha_desde',$('fecha-desde').value);p.set('fecha_hasta',$('fecha-hasta').value)}else{p.set('desde',$('desde').value);p.set('hasta',$('hasta').value)}return p}
+  async function query() {
+    const button = $('query'), view = state.view;
+    button.disabled = true;
+    button.textContent = 'Consultando…';
+    status('Consultando información…');
+    try {
+      const route = view === 'jornadas' ? 'jornadas-extensas' : 'ausencias';
+      const data = await api(`/api/control-presencia/${route}?${params()}`);
+      if (!data || state.view !== view) return;
+      state.response = data;
+      state.activeSector = '';
+      if (view === 'informes') renderInforme(data);
+      else {
+        loadResultFilters(data);
+        render(data);
+        renderMetrics(data);
+        renderInforme(data);
+      }
+      renderQueryContext(data);
+      status('Consulta actualizada.');
+    } catch (error) {
+      if (state.view === view) status(error.message,true);
+    } finally {
+      button.disabled = false;
+      button.textContent = 'Consultar';
+    }
+  }
+  $('report-copy').onclick=async()=>{try{await navigator.clipboard.writeText($('report-text').value);status('Texto copiado.')}catch(_){$('report-text').select();document.execCommand('copy');status('Texto copiado.')}};
+  $('report-export').onclick=()=>{const link=document.createElement('a'),html=$('report-table').outerHTML;link.href=URL.createObjectURL(new Blob(['\ufeff',`<html><meta charset="utf-8">${html}</html>`],{type:'application/vnd.ms-excel;charset=utf-8'}));link.download=`informe_ausentismo_${date(new Date())}.xls`;link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000)};
+  $('export').onclick=exportExcel;
+  $('presentes-export').onclick = () => downloadGrid(state.presentesVisibles, presentColumns, presentCellText, 'presentes');
+  $('cargo-toggle').onclick=()=>$('cargo-picker').classList.toggle('open');
+  $('cargo-list').onchange=event=>{const input=event.target;if(!input.matches('input'))return;if(input.dataset.cargoAll){[...$('cargo').options].forEach(option=>option.selected=false)}else{[...$('cargo').options].forEach(option=>{if(option.value===input.dataset.cargoValue)option.selected=input.checked})}renderCargoChecklist()};
+  document.addEventListener('click',event=>{if(!$('cargo-picker').contains(event.target))$('cargo-picker').classList.remove('open')});
+  $('g-cancelar').onclick=()=>$('gestion-modal').classList.add('hidden');
+  $('g-guardar').onclick=saveGestion;
+  $('g-history-more').onclick=()=>{const row=state.gestionRow;if(row)loadGestionHistory(row,$('g-history-more').dataset.cursor)};
+  $('config-ausentismo').onclick=openAusentismoConfig;
+  $('config-cancelar').onclick=()=>$('config-modal').classList.add('hidden');
+  $('config-importar').onclick=importAusentismoConfig;
+  for (const id of resultFilterIds) {
+    $(id).addEventListener('change', () => {
+      if (state.view === 'ausencias' && state.response) render(state.response);
+    });
+  }
+  $('sector-bars').addEventListener('click', event => {
+    const button = event.target.closest('[data-sector-filter]');
+    if (!button || !state.response) return;
+    const sector = button.dataset.sectorFilter;
+    state.activeSector = state.activeSector === sector ? '' : sector;
+    render(state.response);
+    [...$('sector-bars').querySelectorAll('[data-sector-filter]')].find(item => item.dataset.sectorFilter === sector)?.focus();
+  });
+  $('sector-clear').addEventListener('click', () => {
+    if (!state.response) return;
+    state.activeSector = '';
+    render(state.response);
+  });
+  $('presentes-ahora-table').addEventListener('click', event => {
+    const button = event.target.closest('[data-present-sort]');
+    if (!button || !state.response) return;
+    const key = button.dataset.presentSort;
+    presentSort.direction = presentSort.key === key ? -presentSort.direction : 1;
+    presentSort.key = key;
+    renderPresentes(state.response);
+    $('presentes-ahora-table').querySelector(`[data-present-sort="${key}"]`)?.focus();
+  });
+  for (const id of ['sector-toggle','presentes-toggle','result-toggle']) {
+    const button = $(id);
+    button.addEventListener('click', () => {
+      const content = $(button.getAttribute('aria-controls'));
+      const collapsed = content.classList.toggle('hidden');
+      button.setAttribute('aria-expanded',String(!collapsed));
+      button.textContent = id === 'sector-toggle'
+        ? (collapsed ? 'Mostrar' : 'Ocultar')
+        : (collapsed ? 'Expandir' : 'Contraer');
+    });
+  }
+  async function init(){initialDates();try{const [me,filters]=await Promise.all([api('/api/auth/me'),api('/api/control-presencia/filtros')]);if(me)$('user').textContent=me.display_name||me.username||'Usuario';state.filters=(filters||{}).filters||{};fill('sector',state.filters.sectores,'Todos los sectores');refreshFunctions();$('sector').onchange=refreshFunctions;document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>mode(b.dataset.view));$('query').onclick=query;$('logout').onclick=async()=>{await fetch('/api/auth/logout',{method:'POST',credentials:'same-origin'});location.href='/login'};clearView()}catch(e){status(e.message,true)}}init();})();
+  </script>
+<script>
+  document.addEventListener('DOMContentLoaded', () => {
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    nodes.forEach(node => { node.nodeValue = node.nodeValue.replace(/SAP\/Oracle|SAP/gi, 'sistema de personal'); });
+  });
+</script>
+</body></html>

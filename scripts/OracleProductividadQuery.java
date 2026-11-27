@@ -2198,9 +2198,9 @@ public class OracleProductividadQuery {
                 "MAX(CLASE_AUSENTISMO) AS CLASE_AUSENTISMO, " +
                 "MAX(DESCRIPCION_AUS) AS DESCRIPCION_AUS, " +
                 "MAX(ENTRADA_REAL) AS ENTRADA_REAL, " +
-                "MAX(SALIDA_REAL) AS SALIDA_REAL, " +
+                "CASE WHEN COUNT(SALIDA_REAL) < COUNT(*) THEN NULL ELSE MAX(SALIDA_REAL) END AS SALIDA_REAL, " +
                 "MAX(ENTRADAR) AS ENTRADAR, " +
-                "MAX(SALIDAR) AS SALIDAR, " +
+                "CASE WHEN COUNT(SALIDAR) < COUNT(*) THEN NULL ELSE MAX(SALIDAR) END AS SALIDAR, " +
                 "MAX(ENTRADAT) AS ENTRADAT, " +
                 "MAX(SALIDAT) AS SALIDAT, " +
                 "MAX(HS_TRABAJADAS) AS HS_TRABAJADAS, " +

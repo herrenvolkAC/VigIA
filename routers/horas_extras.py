@@ -41,6 +41,30 @@ def _time_hhmm(value: Any) -> str:
         text,
     )
 
+
+def _clock_minutes(value: Any) -> int | None:
+    match = re.match(r"^(\d{1,2}):([0-5]\d)(?::[0-5]\d)?$", str(value or "").strip())
+    if not match:
+        return None
+    return (int(match.group(1)) % 24) * 60 + int(match.group(2))
+
+
+def _is_automatic_sunday(fecha: Any, inicio_teorico: Any, entrada_real: Any = None) -> bool:
+    try:
+        operational_date = date.fromisoformat(str(fecha or "")[:10])
+    except ValueError:
+        return False
+    start_minutes = _clock_minutes(inicio_teorico)
+    if start_minutes is None:
+        start_minutes = _clock_minutes(entrada_real)
+    if start_minutes is None:
+        return False
+    if operational_date.weekday() == 5:
+        return start_minutes >= 22 * 60
+    if operational_date.weekday() == 6:
+        return start_minutes < 22 * 60
+    return False
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS he_mail_destinatarios_legajos (
     legajo TEXT PRIMARY KEY, nombre TEXT NOT NULL
@@ -499,11 +523,32 @@ def _normalize_row(row: dict[str, Any], decision: dict[str, Any] | None = None) 
     estado = (decision or {}).get("estado_actual") or "detectada"
     saved_hours = (decision or {}).get("horas_autorizadas")
     horas_autorizadas = float(saved_hours) if saved_hours is not None else 0.0
+    pre_hours = (decision or {}).get("horas_preautorizadas")
     if estado == "aprobada_gerente" and saved_hours is None:
         horas_autorizadas = horas_detectadas
-    if fecha_operativa and fecha_operativa.weekday() == 6:
+    sensible = _is_sensitive(row.get("desc_area_personal"))
+    saved_state = (decision or {}).get("estado_actual")
+    direct_to_manager = bool(sensible and saved_state in {None, "detectada"})
+    automatic_sunday = _is_automatic_sunday(
+        row.get("fecha"), row.get("ingreso_teorico"), row.get("entrada")
+    )
+    horas_teoricas = float(row.get("horas_teoricas") or 0)
+    horas_trabajadas = float(row.get("hs_trab") or 0)
+    ingreso_teorico = _time_hhmm(row.get("ingreso_teorico"))
+    entrada_real = _time_hhmm(row.get("entrada"))
+    minutos_demora_ingreso = None
+    theoretical_minutes = _clock_minutes(ingreso_teorico)
+    actual_minutes = _clock_minutes(entrada_real)
+    if theoretical_minutes is not None and actual_minutes is not None:
+        minutos_demora_ingreso = (actual_minutes - theoretical_minutes + 720) % 1440 - 720
+    jornada_incompleta = horas_teoricas > 0 and horas_trabajadas + 1e-6 < horas_teoricas
+    if direct_to_manager:
+        estado = "pre_autorizada"
+        pre_hours = horas_detectadas
+    if automatic_sunday:
         estado = "aprobada_automatica"
         horas_autorizadas = horas_detectadas
+        direct_to_manager = False
     return {
         "fecha": row.get("fecha") or "",
         "dia_semana": dias_semana[fecha_operativa.weekday()] if fecha_operativa else "",
@@ -512,18 +557,22 @@ def _normalize_row(row: dict[str, Any], decision: dict[str, Any] | None = None) 
         "sector": row.get("sector") or "",
         "funcion": row.get("funcion") or "",
         "desc_area_personal": row.get("desc_area_personal") or "",
-        "sensible": _is_sensitive(row.get("desc_area_personal")),
+        "sensible": sensible,
+        "ruta_directa_gerencia": direct_to_manager,
         "ph": _time_hhmm(row.get("horario_teorico") or row.get("horario") or row.get("regla_plan_horario") or ""),
-        "inicio_teorico": _time_hhmm(row.get("ingreso_teorico")),
+        "inicio_teorico": ingreso_teorico,
         "fin_teorico": _time_hhmm(row.get("salida_teorica")),
-        "inicio_real": _time_hhmm(row.get("entrada")),
+        "inicio_real": entrada_real,
         "fin_real": _time_hhmm(row.get("salida")),
-        "horas_trabajadas": float(row.get("hs_trab") or 0),
+        "horas_trabajadas": horas_trabajadas,
+        "horas_teoricas": horas_teoricas,
+        "minutos_demora_ingreso": minutos_demora_ingreso,
+        "jornada_incompleta": jornada_incompleta,
+        "horas_preautorizadas": pre_hours if direct_to_manager else (decision or {}).get("horas_preautorizadas"),
         "horas_extras_detectadas": horas_detectadas,
         "estado": estado,
         "horas_autorizadas": horas_autorizadas,
         "justificacion": (decision or {}).get("justificacion") or "",
-        "horas_preautorizadas": (decision or {}).get("horas_preautorizadas"),
         "usuario_cambio": (decision or {}).get("usuario_cambio") or "",
         "fecha_cambio": (decision or {}).get("fecha_cambio") or "",
         "observacion": (decision or {}).get("observacion") or "",
@@ -534,7 +583,14 @@ def _normalize_row(row: dict[str, Any], decision: dict[str, Any] | None = None) 
     }
 
 
-async def _activity_rows(desde: date, hasta: date, sector: str = "", funciones: list[str] | None = None, legajo: str = "") -> list[dict[str, Any]]:
+async def _activity_rows(
+    desde: date,
+    hasta: date,
+    sector: str = "",
+    funciones: list[str] | None = None,
+    legajo: str = "",
+    persona: str = "",
+) -> list[dict[str, Any]]:
     funciones = funciones or []
     where = ["a.fecha BETWEEN ? AND ?"]
     params: list[Any] = [desde.isoformat(), hasta.isoformat()]
@@ -544,6 +600,10 @@ async def _activity_rows(desde: date, hasta: date, sector: str = "", funciones: 
     if legajo.strip():
         where.append("a.legajo = ?")
         params.append(legajo.strip())
+    if persona.strip():
+        where.append("(CAST(a.legajo AS TEXT) LIKE ? COLLATE NOCASE OR COALESCE(a.empleado, '') LIKE ? COLLATE NOCASE)")
+        pattern = f"%{persona.strip()}%"
+        params.extend((pattern, pattern))
     if funciones:
         where.append("COALESCE(p.desc_funcion, l.desc_funcion, '') IN (" + ",".join("?" for _ in funciones) + ")")
         params.extend(funciones)
@@ -579,7 +639,7 @@ async def _activity_rows(desde: date, hasta: date, sector: str = "", funciones: 
                    COALESCE(p.desc_area_personal, l.desc_area_personal, '') desc_area_personal,
                    COALESCE(p.regla_plan_horario, '') regla_plan_horario,
                    a.horario, a.horario_teorico, a.ingreso_teorico, a.salida_teorica,
-                   a.entrada, a.salida, a.hs_trab,
+                   a.entrada, a.salida, a.hs_trab, a.horas_teoricas,
                    a.hs_ext_realiz, a.hs_50_autorizadas, a.hs_100
             FROM actividad_unica a
             LEFT JOIN rrhh_personas p ON p.legajo = a.legajo
@@ -752,6 +812,7 @@ async def registros(
     sector: str = Query(""),
     funcion: list[str] = Query(default=[]),
     legajo: str = Query("", max_length=40),
+    persona: str = Query("", max_length=100),
 ):
     auth = await _require_auth(request)
     access = await _access(auth)
@@ -759,7 +820,7 @@ async def registros(
         raise HTTPException(400, "Seleccione un rango valido de hasta 366 dias.")
     if sector and not _sector_allowed(auth, access, sector):
         raise HTTPException(403, "Sector fuera de su alcance.")
-    rows = await _activity_rows(desde, hasta, sector, funcion, legajo)
+    rows = await _activity_rows(desde, hasta, sector, funcion, legajo, persona)
     decisions = await _decisions([(row["legajo"], row["fecha"]) for row in rows])
     can_sensitive = _can_see_sensitive(auth, access)
     normalized = []
@@ -867,15 +928,21 @@ async def decisiones(request: Request, payload: BulkDecisionRequest):
     approved_rows = []
     mail = None
     for item in payload.rows:
-        if item.fecha.weekday() == 6 and (
-            item.etapa in {"pre_autorizacion", "gerencia"}
-            or item.estado in {"pre_autorizada", "rechazada_jefe", "aprobada_gerente", "rechazada_gerente"}
-        ):
-            raise HTTPException(409, f"{item.legajo} / {item.fecha}: las horas extra de los domingos quedan aprobadas automaticamente y no admiten aprobacion manual.")
         key = (item.legajo, item.fecha.isoformat())
         if key in current_rows:
             raise HTTPException(422, "No se puede decidir dos veces el mismo registro en un guardado.")
         current_rows[key] = await _find_current_row(request, *key)
+        current = current_rows[key]
+        if current.get("ruta_directa_gerencia") and (
+            item.etapa == "pre_autorizacion"
+            or item.estado in {"pre_autorizada", "rechazada_jefe"}
+        ):
+            raise HTTPException(409, f"{item.legajo} / {item.fecha}: este registro sigue directamente a Gerencia y no admite una decision de Jefatura.")
+        if current.get("estado") == "aprobada_automatica" and (
+            item.etapa in {"pre_autorizacion", "gerencia"}
+            or item.estado in {"pre_autorizada", "rechazada_jefe", "aprobada_gerente", "rechazada_gerente"}
+        ):
+            raise HTTPException(409, f"{item.legajo} / {item.fecha}: las horas extra de esta jornada quedan aprobadas automaticamente y no admiten una decision manual.")
     async with aiosqlite.connect(HORAS_EXTRAS_DB_PATH) as db:
         db.row_factory = aiosqlite.Row
         await db.execute("BEGIN IMMEDIATE")
@@ -895,6 +962,11 @@ async def decisiones(request: Request, payload: BulkDecisionRequest):
                 previous = saved["estado_actual"] if saved else None
                 justification = saved["justificacion"] if saved else ""
                 pre_hours = saved["horas_preautorizadas"] if saved else None
+                direct_manager_decision = bool(
+                    item.etapa == "gerencia"
+                    and current.get("ruta_directa_gerencia")
+                    and previous in {None, "detectada"}
+                )
                 if item.estado == "pre_autorizada":
                     if previous not in {None, "detectada", "rechazada_jefe", "pre_autorizada"}:
                         raise HTTPException(409, f"{item.legajo}: el registro avanzo de etapa; consulte nuevamente.")
@@ -905,8 +977,10 @@ async def decisiones(request: Request, payload: BulkDecisionRequest):
                         raise HTTPException(422, f"{item.legajo}: cantidad a autorizar invalida.")
                     pre_hours = authorized
                 if item.estado == "aprobada_gerente":
-                    if previous != "pre_autorizada":
+                    if previous != "pre_autorizada" and not direct_manager_decision:
                         raise HTTPException(409, f"{item.legajo}: requiere una preautorizacion vigente.")
+                    if direct_manager_decision:
+                        pre_hours = horas
                     limit = pre_hours if pre_hours is not None else saved["horas_autorizadas"]
                     authorized = limit if item.horas_autorizadas is None else authorized
                     if not 0 < authorized <= min(horas, limit):
@@ -976,9 +1050,9 @@ async def decisiones(request: Request, payload: BulkDecisionRequest):
                         item.legajo,
                         item.fecha.isoformat(),
                         item.etapa,
-                        previous,
+                        "jefe_omitido_fuera_convenio" if direct_manager_decision else previous,
                         item.estado,
-                        json.dumps({"observacion": item.observacion, "horas_autorizadas": authorized, "justificacion": justification}, ensure_ascii=True),
+                        json.dumps({"observacion": item.observacion, "horas_autorizadas": authorized, "justificacion": justification, "ruta_directa_gerencia": direct_manager_decision}, ensure_ascii=True),
                         auth["username"],
                     ),
                 )
@@ -1113,8 +1187,16 @@ def _excel(rows: list[dict[str, Any]]) -> io.BytesIO:
 
 
 @router.get("/exportar.xlsx")
-async def exportar(request: Request, desde: date, hasta: date, sector: str = "", funcion: list[str] = Query(default=[]), legajo: str = Query("", max_length=40)):
-    data = await registros(request, desde, hasta, sector, funcion, legajo)
+async def exportar(
+    request: Request,
+    desde: date,
+    hasta: date,
+    sector: str = "",
+    funcion: list[str] = Query(default=[]),
+    legajo: str = Query("", max_length=40),
+    persona: str = Query("", max_length=100),
+):
+    data = await registros(request, desde, hasta, sector, funcion, legajo, persona)
     return StreamingResponse(
         _excel(data["rows"]),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

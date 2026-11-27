@@ -6,7 +6,7 @@
   <link rel="icon" href="/resources/APPLogo.png">
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/css/horas_extras.css?v=20261028-1">
-  <link rel="stylesheet" href="/css/proyectos.css?v=9">
+  <link rel="stylesheet" href="/css/proyectos.css?v=14">
 </head>
 <body><div class="app-shell">
   <header class="topbar">
@@ -21,6 +21,7 @@
       <label>Responsable del proyecto<select id="project-owner-filter"><option value="">Todos</option></select></label>
       <label>Responsable de la tarea<select id="owner-filter"><option value="">Todos</option></select></label>
       <label>Buscar tarea o responsable<input id="search" type="search" placeholder="Buscar en todos los niveles"></label>
+      <label class="active-projects-check"><input type="checkbox" id="active-projects-only">Solo proyectos activos</label>
       <button class="ghost-btn" id="expand" type="button">Expandir todo</button><button class="ghost-btn" id="collapse" type="button">Contraer todo</button><button class="ghost-btn" id="refresh" type="button">Actualizar</button>
     </div></section>
     <div class="message" id="message" role="status" aria-live="polite">Cargando proyectos…</div>
@@ -38,24 +39,32 @@
       <div class="table-headline"><h3>Reportes de proyectos</h3><button type="button" class="ghost-btn" id="report-refresh">Actualizar datos</button><span class="plan-note">Filtros propios del reporte. No dependen de los filtros de la tabla o del Gantt.</span></div>
       <div class="report-filters" id="report-filters">
         <div class="report-multis" id="report-multis"></div>
-        <div class="report-options"><label>Incluir<select id="report-level"><option value="leaves">Tareas finales</option><option value="roots">Proyectos</option><option value="all">Todos los niveles</option></select></label><label>Desde<input type="date" id="report-from"></label><label>Hasta<input type="date" id="report-to"></label><label>Buscar<input type="search" id="report-search" placeholder="Tarea, descripción o comentario"></label><button type="button" class="ghost-btn" id="report-upcoming">Semana actual y futuras</button><button type="button" class="ghost-btn" id="report-clear">Limpiar filtros</button></div>
+        <div class="report-options"><label>Incluir<select id="report-level"><option value="leaves">Tareas finales</option><option value="roots">Proyectos</option><option value="all">Todos los niveles</option></select></label><label>Desde<input type="date" id="report-from"></label><label>Hasta<input type="date" id="report-to"></label><label>Buscar<input type="search" id="report-search" placeholder="Tarea, descripción o comentario"></label><label class="active-projects-check"><input type="checkbox" id="report-active-projects-only">Solo proyectos activos</label><button type="button" class="ghost-btn" id="report-upcoming">Semana actual y futuras</button><button type="button" class="ghost-btn" id="report-clear">Limpiar filtros</button></div>
       </div>
       <nav class="project-tabs report-tabs" role="tablist" aria-label="Vistas del reporte"><button type="button" id="report-tab-indicators" role="tab" aria-selected="true" aria-controls="report-indicators">Indicadores</button><button type="button" id="report-tab-grid" role="tab" aria-selected="false" aria-controls="report-grid" tabindex="-1">Grilla</button></nav>
       <p class="plan-note report-summary" id="report-summary" role="status"></p>
-      <div id="report-indicators" role="tabpanel" aria-labelledby="report-tab-indicators"><div class="report-group-control"><label>Agrupar carga por<select id="report-owner-group"><option value="task">Responsable de la tarea</option><option value="project">Responsable del proyecto</option></select></label></div><div id="report-charts" class="report-charts"></div></div>
+      <div id="report-indicators" role="tabpanel" aria-labelledby="report-tab-indicators">
+      <section class="team-summary"><h3>Resumen del equipo</h3><p class="plan-note">En qué estamos ahora, qué viene en los próximos 7 días y qué avanzamos en el período elegido.</p>
+      <div class="report-options"><label>Novedades<select id="team-period"><option value="7">Últimos 7 días</option><option value="week">Esta semana</option><option value="30">Últimos 30 días</option><option value="custom">Personalizado</option></select></label><label>Desde<input id="team-from" type="date"></label><label>Hasta<input id="team-to" type="date"></label><label>Agrupar por<select id="team-group"><option value="proyecto">Responsable del proyecto</option><option value="tarea">Responsable de la tarea</option></select></label><button id="team-copy" type="button" class="ghost-btn" disabled>Copiar resumen</button></div>
+      <p id="team-status" class="plan-note" role="status" aria-live="polite"></p><div id="team-text" class="team-rich-text" role="document" tabindex="0" aria-label="Resumen del equipo con formato"></div></section><div class="report-group-control"><label>Agrupar carga por<select id="report-owner-group"><option value="task">Responsable de la tarea</option><option value="project">Responsable del proyecto</option></select></label></div><div id="report-charts" class="report-charts"></div></div>
       <div id="report-grid" role="tabpanel" aria-labelledby="report-tab-grid" hidden><div class="table-scroll"><table><thead><tr><th>Proyecto</th><th>Tarea / Ruta</th><th>Responsable del proyecto</th><th>Responsable de la tarea</th><th>Estado</th><th>Situación</th><th>Inicio planificado</th><th>Fin planificado</th><th>Inicio real</th><th>Fin real</th><th>Avance estimado</th><th>Avance real</th><th>Horas</th><th>Descripción</th><th>Último comentario</th></tr></thead><tbody id="report-rows"></tbody></table></div></div>
     </section>
   </main>
 </div>
 <dialog id="editor"><form id="task-form">
   <div class="dialog-heading"><div><div class="eyebrow">Plan de trabajo</div><h3 id="editor-title">Tarea</h3></div><button type="button" class="ghost-btn" data-close="editor" aria-label="Cerrar">×</button></div>
+  <div class="planner-link-editor"><label>Vínculo a la tarea de Planner<input id="task-planner-url" type="url" maxlength="2048" placeholder="https://planner.cloud.microsoft/..." autocomplete="off"></label><a id="task-planner-open" class="ghost-btn" target="_blank" rel="noopener noreferrer" hidden>Abrir Planner</a><small id="task-planner-hint" aria-live="polite">Usá “Copiar vínculo a la tarea” en Planner y pegalo aquí. VigIA identifica el plan y la tarea automáticamente.</small></div>
   <div class="editor-layout">
     <div class="editor-fields">
   <input type="hidden" id="task-id">
   <label>Nombre<input id="task-name" autocomplete="off" required maxlength="240"></label>
   <div class="form-pair"><label>Tarea madre<select id="task-parent"></select></label>
   <label><span id="task-owner-label">Responsable del proyecto</span><input id="task-owner" required maxlength="120" placeholder="Nombre o usuario"></label></div>
-  <p class="plan-note" id="task-project-owner-note" hidden></p>
+  <section id="project-team-editor" class="project-team-editor">
+    <label>Cuenta del responsable principal<select id="project-primary-user"><option value="">Conservar nombre sin cuenta vinculada</option></select></label>
+    <details id="project-co-picker"><summary>Corresponsables · <span id="project-co-count">0</span></summary><div class="project-co-panel"><input type="search" id="project-co-search" placeholder="Buscar usuario" aria-label="Buscar corresponsables" autocomplete="off"><div id="project-co-options" class="project-co-options"></div></div></details>
+    <p id="project-team-note" class="plan-note" role="status">Los corresponsables participan del seguimiento. Cada subtarea mantiene su responsable puntual.</p>
+  </section><p class="plan-note" id="task-project-owner-note" hidden></p>
   <div class="form-pair"><label>Inicio planificado<input id="task-start" type="date" required></label><label>Fin planificado<input id="task-end" type="date" required></label></div>
 
   <div class="form-pair"><label>Inicio real<input id="task-real-start" type="date"></label><label>Fin real<input id="task-real-end" type="date"></label></div>
@@ -81,5 +90,7 @@
   <form id="hours-form"><h4>Cargar horas · opcional</h4><div class="form-pair"><label>Fecha<input id="hours-date" type="date" required></label><label>Horas<input id="hours-amount" type="number" min="0.01" max="24" step="0.01" required></label></div><label>Comentario<input id="hours-comment" maxlength="1000"></label><button class="primary-btn" type="submit">Registrar horas</button><div class="form-error" id="hours-error" role="alert"></div></form>
   <h4>Horas registradas</h4><div id="hours-list"></div><h4>Historial de cambios</h4><p class="plan-note">Incluye subtareas. Hasta 500 registros recientes por sección. Fechas del historial en UTC.</p><div id="history-list"></div>
 </dialog>
-<script src="/js/proyectos_reports.js?v=3"></script>
-<script src="/js/proyectos.js?v=12"></script></body></html>
+<script src="/js/proyectos_owners.js?v=3"></script>
+<script src="/js/proyectos_summary.js?v=4"></script>
+<script src="/js/proyectos_reports.js?v=8"></script>
+<script src="/js/proyectos.js?v=18"></script></body></html>
